@@ -4,9 +4,12 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
-import { GraduationCap, Pencil, Trash2, Plus, Clock } from 'lucide-react';
+import { GraduationCap, Pencil, Trash2, Plus, Clock, FileDown } from 'lucide-react';
 import { toast } from 'sonner';
 import { formatAmount } from '@/lib/finance';
+import { buildProgrammePdf } from '@/lib/programmePdf';
+import { PROGRAM_TEMPLATES } from '@/lib/programTemplates';
+import { slugifyFileName } from '@/lib/certificate';
 
 const emptyForm = {
   formation: '', preco_padrao: '', duracao_semanas_padrao: '', duracao_semanas_max: '',
@@ -21,6 +24,7 @@ export default function FinanceCursosPage() {
   const [editingId, setEditingId] = useState(null);
   const [form, setForm] = useState(emptyForm);
   const [saving, setSaving] = useState(false);
+  const [generatingId, setGeneratingId] = useState(null);
 
   const fetchCursos = useCallback(async () => {
     setLoading(true);
@@ -66,6 +70,15 @@ export default function FinanceCursosPage() {
       fetchCursos();
     } catch (err) { toast.error(err.message || 'Erreur'); }
     setSaving(false);
+  };
+
+  const handleDownloadProgramme = async (c) => {
+    setGeneratingId(c.id);
+    try {
+      const pdf = await buildProgrammePdf({ formation: c.formation, curso: c });
+      pdf.save(`Programme_${slugifyFileName(c.formation)}.pdf`);
+    } catch (err) { toast.error(err.message || 'Erreur génération du programme'); }
+    setGeneratingId(null);
   };
 
   const handleDelete = async (c) => {
@@ -115,6 +128,17 @@ export default function FinanceCursosPage() {
                 </div>
               </div>
               <div className="flex items-center gap-2 shrink-0">
+                {PROGRAM_TEMPLATES[c.formation] && (
+                  <button
+                    onClick={() => handleDownloadProgramme(c)}
+                    disabled={generatingId === c.id}
+                    className="text-slate-400 hover:text-emerald-600 disabled:opacity-50"
+                    title="Télécharger le programme (PDF)"
+                    data-testid={`download-programme-${c.id}`}
+                  >
+                    <FileDown className="w-3.5 h-3.5" />
+                  </button>
+                )}
                 <button onClick={() => openEdit(c)} className="text-slate-400 hover:text-blue-600" title="Modifier" data-testid={`edit-curso-${c.id}`}>
                   <Pencil className="w-3.5 h-3.5" />
                 </button>
