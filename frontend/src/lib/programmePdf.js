@@ -178,7 +178,9 @@ export async function buildProgrammePdf({ formation, curso }) {
   const details = curso ? [
     curso.duracao_semanas_padrao ? `${curso.duracao_semanas_padrao} semaines` : null,
     (curso.horas_sabado_padrao || curso.horas_domingo_padrao)
-      ? `Samedi ${curso.horas_sabado_padrao || 0}h · Dimanche ${curso.horas_domingo_padrao || 0}h` : null,
+      // "3h" alone reads as a time of day (3 o'clock) rather than a
+      // duration — spelling out "heures de cours" removes the ambiguity.
+      ? `Samedi ${curso.horas_sabado_padrao || 0} heures de cours · Dimanche ${curso.horas_domingo_padrao || 0} heures de cours` : null,
   ].filter(Boolean).join('   —   ') : '';
   if (details) heroH += 9;
 
