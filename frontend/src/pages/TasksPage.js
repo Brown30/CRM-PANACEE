@@ -1,0 +1,320 @@
+import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useAuth } from '@/contexts/AuthContext';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
+import {
+  Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter
+} from '@/components/ui/dialog';
+import {
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue
+} from '@/components/ui/select';
+import { ArrowLeft, LogOut, ListChecks, Plus, CheckCircle2, Clock, AlertTriangle, Users, Gauge } from 'lucide-react';
+import { toast } from 'sonner';
+import { formatDateFr } from '@/lib/finance';
+import {
+  computeProductivityScore, getProductivityTier, wasCompletedOnTime, isTaskOverdue, TASK_STATUS_LABEL
+} from '@/lib/tasks';
+
+const EMPTY_FORM = { title: '', description: '', assigned_to: '', due_date: '', due_time: '' };
+
+export default function TasksPage() {
+  const navigate = useNavigate();
+  const { api, user, logout, canManageTasks } = useAuth();
+  const [tasks, setTasks] = useState([]);
+  const [users, setUsers] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [showCreate, setShowCreate] = useState(false);
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [saving, setSaving] = useState(false);
+  // When approving, lets the manager correct the completion time instead of
+  // trusting whatever the assignee self-reported.
+  const [approving, setApproving] = useState(null);
+  const [approvalTime, setApprovalTime] = useState('');
+
+  const fetchData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const { data } = await api.get('/tasks', canManageTasks ? {} : { params: { assigned_to: user.id } });
+      setTasks(data.tasks || []);
+    } catch (err) { toast.error(err.message || 'Erreur chargement des tâches'); }
+    if (canManageTasks) {
+      try {
+        const { data } = await api.get('/users');
+        setUsers((data.users || []).filter(u => u.active !== false));
+      } catch (err) { toast.error(err.message || 'Erreur chargement des utilisateurs'); }
+    }
+    setLoading(false);
+  }, [api, user, canManageTasks]);
+
+  useEffect(() => { fetchData(); }, [fetchData]);
+
+  const myTasks = useMemo(
+    () => tasks.filter(t => t.assigned_to === user.id).sort((a, b) => (a.due_date || '9999') < (b.due_date || '9999') ? -1 : 1),
+    [tasks, user.id]
+  );
+  const myScore = useMemo(() => computeProductivityScore(myTasks), [myTasks]);
+  const myTier = getProductivityTier(myScore);
+
+  const pendingApproval = useMemo(
+    () => tasks.filter(t => t.status === 'completed_pending_approval').sort((a, b) => new Date(a.self_completed_at) - new Date(b.self_completed_at)),
+    [tasks]
+  );
+
+  const userName = (id) => users.find(u => u.id === id)?.name || (id === user.id ? user.name : 'N/A');
+
+  const scoreByUser = useMemo(() => {
+    if (!canManageTasks) return [];
+    return users.map(u => {
+      const uTasks = tasks.filter(t => t.assigned_to === u.id);
+      return { id: u.id, name: u.name, score: computeProductivityScore(uTasks) };
+    }).filter(r => r.score !== null).sort((a, b) => a.score - b.score);
+  }, [users, tasks, canManageTasks]);
+
+  const handleCreate = async () => {
+    if (!form.title.trim() || !form.assigned_to) { toast.error('Titre et responsable requis'); return; }
+    setSaving(true);
+    try {
+      const assignee = users.find(u => u.id === form.assigned_to);
+      await api.post('/tasks', {
+        title: form.title.trim(),
+        description: form.description.trim() || null,
+        assigned_to: form.assigned_to,
+        assigned_to_name: assignee?.name || null,
+        created_by: user.id,
+        created_by_name: user.name,
+        due_date: form.due_date || null,
+        due_time: form.due_date ? (form.due_time || null) : null,
+      });
+      toast.success('Tâche créée');
+      setShowCreate(false);
+      setForm(EMPTY_FORM);
+      fetchData();
+    } catch (err) { toast.error(err.message || 'Erreur création'); }
+    setSaving(false);
+  };
+
+  const handleMarkDone = async (task) => {
+    try {
+      await api.put(`/tasks/${task.id}`, { status: 'completed_pending_approval', self_completed_at: new Date().toISOString() });
+      toast.success('Marquée comme terminée, en attente de validation');
+      fetchData();
+    } catch (err) { toast.error(err.message || 'Erreur'); }
+  };
+
+  const openApproval = (task) => {
+    setApproving(task);
+    const d = task.self_completed_at ? new Date(task.self_completed_at) : new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    setApprovalTime(`${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`);
+  };
+
+  const handleApprove = async () => {
+    try {
+      await api.put(`/tasks/${approving.id}`, {
+        status: 'approved',
+        approved_completed_at: new Date(approvalTime).toISOString(),
+        approved_by: user.id,
+        approved_by_name: user.name,
+        approved_at: new Date().toISOString(),
+      });
+      toast.success('Tâche approuvée');
+      setApproving(null);
+      fetchData();
+    } catch (err) { toast.error(err.message || 'Erreur'); }
+  };
+
+  const handleReject = async (task) => {
+    try {
+      await api.put(`/tasks/${task.id}`, { status: 'pending', self_completed_at: null });
+      toast.success("Renvoyée — pas encore vraiment terminée");
+      fetchData();
+    } catch (err) { toast.error(err.message || 'Erreur'); }
+  };
+
+  if (loading) return (
+    <div className="min-h-screen flex items-center justify-center bg-slate-50">
+      <div className="w-8 h-8 border-3 border-indigo-500 border-t-transparent rounded-full animate-spin" />
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen bg-slate-50" data-testid="tasks-page">
+      <header className="sticky top-0 z-30 bg-white border-b border-slate-200/60">
+        <div className="max-w-2xl mx-auto px-4 md:px-6 py-3 flex items-center justify-between">
+          <button onClick={() => navigate(-1)} className="flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800">
+            <ArrowLeft className="w-4 h-4" /> Retour
+          </button>
+          <h1 className="font-bold text-slate-900 flex items-center gap-1.5" style={{ fontFamily: "'Outfit', sans-serif" }}>
+            <ListChecks className="w-4 h-4 text-indigo-500" /> Tâches
+          </h1>
+          <Button variant="ghost" size="icon" onClick={() => { logout(); navigate('/login'); }} className="text-slate-400 hover:text-red-500 h-9 w-9">
+            <LogOut className="w-4 h-4" />
+          </Button>
+        </div>
+      </header>
+
+      <div className="max-w-2xl mx-auto p-4 md:p-6 space-y-5">
+        {/* Nota de produtividade — c'est le vrai but du module, les tâches ne
+            sont que la source de données. */}
+        <div className="bg-slate-900 rounded-2xl shadow-sm p-5 text-white" data-testid="my-productivity-score">
+          <p className="text-xs text-slate-400 font-semibold uppercase tracking-wide flex items-center gap-1.5">
+            <Gauge className="w-3.5 h-3.5" /> Ma note de productivité
+          </p>
+          {myScore === null ? (
+            <p className="text-sm text-slate-400 mt-2">Pas encore assez de tâches pour calculer une note.</p>
+          ) : (
+            <>
+              <p className="text-3xl font-bold mt-1" style={{ fontFamily: "'Outfit', sans-serif", color: myTier.color }}>
+                {myScore}% <span className="text-base font-normal text-slate-400">— {myTier.label}</span>
+              </p>
+            </>
+          )}
+        </div>
+
+        {canManageTasks && (
+          <Button onClick={() => setShowCreate(true)} className="btn-primary w-full flex items-center justify-center gap-2" data-testid="task-create-btn">
+            <Plus className="w-4 h-4" /> Nouvelle tâche
+          </Button>
+        )}
+
+        {canManageTasks && pendingApproval.length > 0 && (
+          <div className="bg-white rounded-2xl border border-amber-200 shadow-sm p-4 space-y-2" data-testid="tasks-pending-approval">
+            <h3 className="font-semibold text-amber-700 text-sm flex items-center gap-1.5" style={{ fontFamily: "'Outfit', sans-serif" }}>
+              <Clock className="w-4 h-4" /> À approuver ({pendingApproval.length})
+            </h3>
+            {pendingApproval.map(t => (
+              <div key={t.id} className="bg-amber-50 rounded-xl p-3 text-sm" data-testid={`approval-row-${t.id}`}>
+                <p className="font-medium text-slate-800">{t.title}</p>
+                <p className="text-xs text-slate-500">{userName(t.assigned_to)} · déclarée terminée le {new Date(t.self_completed_at).toLocaleString('fr-FR')}</p>
+                <div className="flex gap-2 mt-2">
+                  <Button size="sm" className="h-8 text-xs bg-emerald-600 hover:bg-emerald-700" onClick={() => openApproval(t)} data-testid={`approve-btn-${t.id}`}>
+                    Approuver
+                  </Button>
+                  <Button size="sm" variant="outline" className="h-8 text-xs" onClick={() => handleReject(t)} data-testid={`reject-btn-${t.id}`}>
+                    Pas vraiment fait
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div className="bg-white rounded-2xl border border-slate-200/60 shadow-sm p-4 space-y-2" data-testid="my-tasks-list">
+          <h3 className="font-semibold text-slate-800 text-sm" style={{ fontFamily: "'Outfit', sans-serif" }}>Mes tâches</h3>
+          {myTasks.filter(t => t.status !== 'approved' && t.status !== 'rejected').map(t => {
+            const overdue = isTaskOverdue(t);
+            return (
+              <div key={t.id} className={`rounded-xl p-3 text-sm ${overdue ? 'bg-red-50' : 'bg-slate-50'}`} data-testid={`task-row-${t.id}`}>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="font-medium text-slate-800">{t.title}</p>
+                    {t.description && <p className="text-xs text-slate-500 mt-0.5">{t.description}</p>}
+                    {t.due_date && (
+                      <p className={`text-xs mt-1 flex items-center gap-1 ${overdue ? 'text-red-600 font-medium' : 'text-slate-400'}`}>
+                        {overdue && <AlertTriangle className="w-3 h-3" />}
+                        Échéance : {formatDateFr(t.due_date)}{t.due_time && ` à ${t.due_time}`}
+                      </p>
+                    )}
+                    <p className="text-xs text-slate-400 mt-1">{TASK_STATUS_LABEL[t.status]}{canManageTasks && ` · assignée par ${t.created_by_name}`}</p>
+                  </div>
+                  {t.status === 'pending' && (
+                    <Button size="sm" className="h-8 text-xs shrink-0" onClick={() => handleMarkDone(t)} data-testid={`mark-done-btn-${t.id}`}>
+                      <CheckCircle2 className="w-3.5 h-3.5 mr-1" /> Terminé
+                    </Button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+          {myTasks.filter(t => t.status !== 'approved' && t.status !== 'rejected').length === 0 && (
+            <p className="text-sm text-slate-400 text-center py-6">Aucune tâche en cours</p>
+          )}
+        </div>
+
+        {canManageTasks && scoreByUser.length > 0 && (
+          <div className="bg-white rounded-2xl border border-slate-200/60 shadow-sm p-4 space-y-1.5" data-testid="tasks-score-overview">
+            <h3 className="font-semibold text-slate-800 text-sm flex items-center gap-1.5 mb-1" style={{ fontFamily: "'Outfit', sans-serif" }}>
+              <Users className="w-4 h-4" /> Notes de l'équipe
+            </h3>
+            {scoreByUser.map(r => {
+              const tier = getProductivityTier(r.score);
+              return (
+                <div key={r.id} className="flex items-center justify-between text-xs px-2 py-1.5 rounded-lg" style={{ background: tier.key === 'pessima' ? '#FEF2F2' : 'transparent' }}>
+                  <span className="text-slate-700">{r.name}</span>
+                  <span className="flex items-center gap-2">
+                    {tier.key === 'pessima' && <AlertTriangle className="w-3.5 h-3.5 text-red-500" />}
+                    <span className="font-semibold" style={{ color: tier.color }}>{r.score}% · {tier.label}</span>
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Nouvelle tâche */}
+      <Dialog open={showCreate} onOpenChange={(open) => { if (!open) { setShowCreate(false); setForm(EMPTY_FORM); } }}>
+        <DialogContent className="max-w-sm rounded-2xl">
+          <DialogHeader>
+            <DialogTitle style={{ fontFamily: "'Outfit', sans-serif" }}>Nouvelle tâche</DialogTitle>
+            <DialogDescription>Elle apparaîtra directement chez le responsable choisi</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div>
+              <Label className="text-xs font-semibold text-slate-500">Titre</Label>
+              <Input value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} className="input-field mt-1" placeholder="Ex: Préparer la liste des participants" />
+            </div>
+            <div>
+              <Label className="text-xs font-semibold text-slate-500">Description (optionnel)</Label>
+              <Textarea value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} className="input-field mt-1" rows={2} />
+            </div>
+            <div>
+              <Label className="text-xs font-semibold text-slate-500">Responsable</Label>
+              <Select value={form.assigned_to} onValueChange={v => setForm({ ...form, assigned_to: v })}>
+                <SelectTrigger className="input-field mt-1"><SelectValue placeholder="Choisir une personne" /></SelectTrigger>
+                <SelectContent>
+                  {users.map(u => <SelectItem key={u.id} value={u.id}>{u.name}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex gap-2">
+              <div className="flex-1">
+                <Label className="text-xs font-semibold text-slate-500">Échéance (optionnel)</Label>
+                <Input type="date" value={form.due_date} onChange={e => setForm({ ...form, due_date: e.target.value })} className="input-field mt-1" />
+              </div>
+              <div className="flex-1">
+                <Label className="text-xs font-semibold text-slate-500">Heure limite</Label>
+                <Input type="time" value={form.due_time} onChange={e => setForm({ ...form, due_time: e.target.value })} className="input-field mt-1" disabled={!form.due_date} />
+              </div>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button onClick={handleCreate} disabled={saving} className="btn-primary w-full" data-testid="task-create-submit">
+              {saving ? 'Création...' : 'Créer la tâche'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Approbation avec correction d'heure */}
+      <Dialog open={!!approving} onOpenChange={(open) => !open && setApproving(null)}>
+        <DialogContent className="max-w-sm rounded-2xl">
+          <DialogHeader>
+            <DialogTitle style={{ fontFamily: "'Outfit', sans-serif" }}>Approuver "{approving?.title}"</DialogTitle>
+            <DialogDescription>Corrigez l'heure si la personne ne l'a réellement terminée que plus tard</DialogDescription>
+          </DialogHeader>
+          <div>
+            <Label className="text-xs font-semibold text-slate-500">Heure réelle de fin</Label>
+            <Input type="datetime-local" value={approvalTime} onChange={e => setApprovalTime(e.target.value)} className="input-field mt-1" />
+          </div>
+          <DialogFooter>
+            <Button onClick={handleApprove} className="btn-primary w-full" data-testid="approve-confirm-btn">Confirmer l'approbation</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

@@ -752,6 +752,18 @@ export const api = {
       return res({ cursos: data || [] });
     }
 
+    if (url === '/tasks') {
+      // Everyone only ever asks for their own tasks (assigned_to) except a
+      // task manager's oversight views, which ask for everything or a status
+      // slice — enforced client-side same as the rest of this app.
+      let q = supabase.from('tasks').select('*');
+      if (params.assigned_to) q = q.eq('assigned_to', params.assigned_to);
+      if (params.status) q = q.eq('status', params.status);
+      const { data, error } = await q.order('due_date', { ascending: true, nullsFirst: false }).order('created_at', { ascending: false });
+      if (error) throw new Error(errMsg(error));
+      return res({ tasks: data || [] });
+    }
+
     if (url === '/expenses/entries') {
       // Per-month confirmation: some months a given expense (e.g. an hourly
       // salary, or someone who didn't work that month) doesn't actually get
@@ -802,6 +814,11 @@ export const api = {
       const { data, error } = await supabase.from('cursos').insert({ ...payload, id: uuidv4() }).select().single();
       if (error) throw new Error(errMsg(error));
       return res({ curso: data });
+    }
+    if (url === '/tasks') {
+      const { data, error } = await supabase.from('tasks').insert({ ...payload, id: uuidv4(), status: 'pending' }).select().single();
+      if (error) throw new Error(errMsg(error));
+      return res({ task: data });
     }
     if (url === '/cash/expenses') {
       // A one-off cost (printing, a material purchase...) isn't a recurring
@@ -1148,6 +1165,12 @@ export const api = {
       if (error) throw new Error(errMsg(error));
       return res({ curso: data });
     }
+    if (url.match(/^\/tasks\/([^/]+)$/)) {
+      const id = url.split('/')[2];
+      const { data, error } = await supabase.from('tasks').update(payload).eq('id', id).select().single();
+      if (error) throw new Error(errMsg(error));
+      return res({ task: data });
+    }
     if (url.match(/^\/leads\/([^/]+)$/)) {
       const id = url.split('/')[2];
       const { data: before } = await supabase.from('leads').select('status').eq('id', id).single();
@@ -1206,6 +1229,11 @@ export const api = {
       const id = url.split('/')[2];
       await supabase.from('cursos').delete().eq('id', id);
       return res({ message: 'Curso supprimé' });
+    }
+    if (url.match(/^\/tasks\/([^/]+)$/)) {
+      const id = url.split('/')[2];
+      await supabase.from('tasks').delete().eq('id', id);
+      return res({ message: 'Tâche supprimée' });
     }
     if (url.match(/^\/expenses\/entries\/([^/]+)$/)) {
       const id = url.split('/')[3];

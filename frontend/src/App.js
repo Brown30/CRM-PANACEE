@@ -41,6 +41,8 @@ import ProfesseurProgramPage from "@/pages/ProfesseurProgramPage";
 import ProfesseurFinanceCoursesPage from "@/pages/ProfesseurFinanceCoursesPage";
 import ProfesseurFinanceCourseDetailPage from "@/pages/ProfesseurFinanceCourseDetailPage";
 import VendeurHomePage from "@/pages/VendeurHomePage";
+import TasksPage from "@/pages/TasksPage";
+import TasksFab from "@/components/TasksFab";
 import AppLayout from "@/components/AppLayout";
 import FinanceLayout from "@/components/FinanceLayout";
 import PedagogieLayout from "@/components/PedagogieLayout";
@@ -132,6 +134,15 @@ function ProfesseurRoute({ children }) {
   return children;
 }
 
+// Tasks are reachable by anyone logged in, regardless of role — not nested
+// under any of the role-specific layouts/redirects above.
+function AuthRequiredRoute({ children }) {
+  const { user, loading } = useAuth();
+  if (loading) return null;
+  if (!user) return <Navigate to="/login" />;
+  return children;
+}
+
 function VendeurRoute({ children }) {
   const { user, loading } = useAuth();
   if (loading) return null;
@@ -145,6 +156,7 @@ function App() {
     <AuthProvider>
       <BrowserRouter>
         <Toaster position="top-right" richColors />
+        <TasksFab />
         <Routes>
           <Route path="/login" element={<LoginPage />} />
           <Route path="/verificar/:id" element={<VerifyCertificatePage />} />
@@ -186,6 +198,9 @@ function App() {
           </Route>
           <Route path="/vendeur-home" element={
             <VendeurRoute><VendeurHomePage /></VendeurRoute>
+          } />
+          <Route path="/taches" element={
+            <AuthRequiredRoute><TasksPage /></AuthRequiredRoute>
           } />
           <Route path="/paiement-commission" element={
             <VendeurRoute><VendeurCommissionLayout /></VendeurRoute>

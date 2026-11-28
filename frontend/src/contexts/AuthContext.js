@@ -94,12 +94,16 @@ export function AuthProvider({ children }) {
   // ranking) for someone like a professeur acting as a general coordinator —
   // never implies any write/edit/transfer right there, those stay admin-only.
   const canViewCommercial = isAdmin || !!user?.can_view_commercial;
+  // Tâches (Panacée Productivity Tracking): who can create/assign tasks and
+  // approve completions. Everyone with a login still sees their own tasks —
+  // this flag only gates the creation/approval side.
+  const canManageTasks = isAdminPrincipal || !!user?.can_manage_tasks;
 
   return (
     <AuthContext.Provider value={{
       user, token, loading, login, logout,
       selectedMarathon, selectMarathon, setHasUnsavedChanges,
-      api: axiosInstance, isAdmin, isAdminPrincipal, isPedagogia, isProfesseur, isDirecteurPedagogique, canManageAttendance, canManagePayments, canAccessFinance, canAccessPedagogie, canManagePresence, canViewCommercial
+      api: axiosInstance, isAdmin, isAdminPrincipal, isPedagogia, isProfesseur, isDirecteurPedagogique, canManageAttendance, canManagePayments, canAccessFinance, canAccessPedagogie, canManagePresence, canViewCommercial, canManageTasks
     }}>
       {children}
     </AuthContext.Provider>
