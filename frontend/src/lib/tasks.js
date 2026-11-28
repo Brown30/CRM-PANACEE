@@ -1,0 +1,54 @@
+// A task with no due_date never counts against the score — only tasks with a
+// real deadline are judged "on time" or not.
+function dueDatetime(task) {
+  if (!task.due_date) return null;
+  return new Date(`${task.due_date}T${task.due_time || '23:59:59'}`);
+}
+
+export function isTaskOverdue(task, now = new Date()) {
+  if (task.status === 'approved' || task.status === 'rejected') return false;
+  const due = dueDatetime(task);
+  return !!due && now > due;
+}
+
+export function wasCompletedOnTime(task) {
+  const due = dueDatetime(task);
+  if (!due) return true;
+  const completedAt = task.approved_completed_at || task.self_completed_at;
+  if (!completedAt) return false;
+  return new Date(completedAt) <= due;
+}
+
+// Percentage of resolved-or-overdue tasks (with a due date) completed on
+// time, built from the person's accumulated task history — not reset
+// per period. Still-open tasks not yet due don't count either way, there's
+// nothing to judge yet. Returns null when there isn't enough data (lets the
+// UI show "pas encore assez de données" instead of a misleading 0 or 100).
+export function computeProductivityScore(tasks, now = new Date()) {
+  const scored = (tasks || []).filter(t => t.due_date && (t.status === 'approved' || isTaskOverdue(t, now)));
+  if (scored.length === 0) return null;
+  const onTime = scored.filter(t => t.status === 'approved' && wasCompletedOnTime(t)).length;
+  return Math.round((onTime / scored.length) * 100);
+}
+
+// Five levels from a 0-100 score. The thresholds are a first pass — easy to
+// tune later without touching anything that calls this.
+export const PRODUCTIVITY_TIERS = [
+  { max: 29, key: 'pessima', label: 'Péssima', color: '#DC2626' },
+  { max: 49, key: 'ruim', label: 'Ruim', color: '#EA580C' },
+  { max: 69, key: 'mediana', label: 'Moyenne', color: '#D97706' },
+  { max: 89, key: 'boa', label: 'Bonne', color: '#16A34A' },
+  { max: 100, key: 'excelente', label: 'Excellente', color: '#059669' },
+];
+
+export function getProductivityTier(score) {
+  if (score === null || score === undefined) return null;
+  return PRODUCTIVITY_TIERS.find(t => score <= t.max) || PRODUCTIVITY_TIERS[PRODUCTIVITY_TIERS.length - 1];
+}
+
+export const TASK_STATUS_LABEL = {
+  pending: 'À faire',
+  completed_pending_approval: "En attente d'approbation",
+  approved: 'Terminée',
+  rejected: 'Rejetée',
+};
