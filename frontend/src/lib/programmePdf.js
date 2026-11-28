@@ -6,7 +6,9 @@ import { PROGRAM_TEMPLATES } from './programTemplates';
 const BRAND_GREEN = '#059669';
 const BRAND_GREEN_LIGHT = '#7ED956';
 const BRAND_DARK = '#1e293b';
-const SLOGAN = 'Just For Smart and Strong People';
+const SLOGAN = 'Edike Tèt Ou Pou Yon Pi Bèl Avni';
+const CONTACT_PHONE = '+509 4873 1450';
+const CONTACT_EMAIL = 'panaceeeducation@gmail.com';
 
 const loadImage = (src) => new Promise((resolve, reject) => {
   const img = new Image();
@@ -61,13 +63,17 @@ export async function buildProgrammePdf({ formation, curso }) {
   const logoDataUrl = await loadLogoDataUrl();
   let page = 1;
 
+  // This document is meant to be printed, not just viewed on screen — most
+  // home/office printers can't deposit ink all the way to the paper edge, so
+  // nothing (the color band, text) touches the true edge; everything stays
+  // a few mm in from every side.
   const drawChrome = () => {
     pdf.setFillColor(BRAND_GREEN);
-    pdf.rect(0, 0, pageW, 7, 'F');
-    pdf.setFontSize(8);
+    pdf.roundedRect(8, 8, pageW - 16, 6, 1.5, 1.5, 'F');
+    pdf.setFontSize(7.5);
     pdf.setFont('helvetica', 'normal');
     pdf.setTextColor('#94a3b8');
-    pdf.text('Panacée Éducation', marginX, pageH - 10);
+    pdf.text(`Panacée Éducation  ·  ${CONTACT_PHONE}  ·  ${CONTACT_EMAIL}`, marginX, pageH - 10);
   };
 
   const newPage = () => {
@@ -127,8 +133,14 @@ export async function buildProgrammePdf({ formation, curso }) {
       pdf.setFontSize(11);
       pdf.setTextColor('#475569');
       pdf.text(details, pageW / 2, y, { align: 'center' });
+      y += 9;
     }
   }
+
+  pdf.setFont('helvetica', 'normal');
+  pdf.setFontSize(10);
+  pdf.setTextColor(BRAND_GREEN);
+  pdf.text(`${CONTACT_PHONE}   ·   ${CONTACT_EMAIL}`, pageW / 2, y, { align: 'center' });
 
   // --- Content pages, grouped by week ---
   y = newPage();
