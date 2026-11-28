@@ -5,10 +5,24 @@ import { PROGRAM_TEMPLATES } from './programTemplates';
 // emerald tone used everywhere else in the app's own UI.
 const BRAND_GREEN = '#059669';
 const BRAND_GREEN_LIGHT = '#7ED956';
+const BRAND_GREEN_SOFT = '#ECFDF5';
+const CARD_BG = '#F8FAFC';
 const BRAND_DARK = '#1e293b';
+const MUTED = '#64748b';
 const SLOGAN = 'Edike Tèt Ou Pou Yon Pi Bèl Avni';
 const CONTACT_PHONE = '+509 4873 1450';
 const CONTACT_EMAIL = 'panaceeeducation@gmail.com';
+
+// The institution's full roster of formations (independent of which ones
+// already have a week-by-week template registered) — feeds the closing
+// "other formations" page. Kept out of "Rolling Door", same as the rest of
+// the finance/programme modules.
+const ALL_FORMATIONS = [
+  'Installation de caméra de surveillance',
+  'Électricité',
+  'Sheetrock',
+  'Windows',
+];
 
 const loadImage = (src) => new Promise((resolve, reject) => {
   const img = new Image();
@@ -80,20 +94,20 @@ export async function buildProgrammePdf({ formation, curso }) {
     pdf.addPage();
     page += 1;
     drawChrome();
-    return 22;
+    return 24;
   };
 
   // --- Cover page ---
   drawChrome();
-  let y = 30;
+  let y = 28;
   if (logoDataUrl) {
     // The logo image already carries the "PANACÉE Éducation" wordmark below
     // its mark, so no separate title text is drawn here — just the slogan.
     // Its real aspect ratio (trimmed, transparent background) is ~186:218.
-    const logoW = 42;
+    const logoW = 40;
     const logoH = logoW * (218 / 186);
     pdf.addImage(logoDataUrl, 'PNG', (pageW - logoW) / 2, y, logoW, logoH);
-    y += logoH + 6;
+    y += logoH + 5;
   } else {
     pdf.setFont('helvetica', 'bold');
     pdf.setFontSize(22);
@@ -105,78 +119,148 @@ export async function buildProgrammePdf({ formation, curso }) {
   pdf.setFontSize(10.5);
   pdf.setTextColor(BRAND_GREEN);
   pdf.text(SLOGAN, pageW / 2, y, { align: 'center' });
-  y += 18;
+  y += 22;
 
+  // Hero card: a soft-tinted rounded block holding the title, formation name
+  // and quick facts — reads as one clean unit instead of loose floating text.
+  const heroPadTop = 14;
+  const heroPadBottom = 14;
+  let heroH = heroPadTop + 10 + 12 + heroPadBottom;
+  const details = curso ? [
+    curso.duracao_semanas_padrao ? `${curso.duracao_semanas_padrao} semaines` : null,
+    (curso.horas_sabado_padrao || curso.horas_domingo_padrao)
+      ? `Samedi ${curso.horas_sabado_padrao || 0}h · Dimanche ${curso.horas_domingo_padrao || 0}h` : null,
+  ].filter(Boolean).join('   —   ') : '';
+  if (details) heroH += 8;
+
+  pdf.setFillColor(BRAND_GREEN_SOFT);
+  pdf.roundedRect(marginX, y, contentW, heroH, 4, 4, 'F');
   pdf.setDrawColor(BRAND_GREEN_LIGHT);
-  pdf.setLineWidth(0.7);
-  pdf.line(marginX, y, pageW - marginX, y);
-  y += 20;
+  pdf.setLineWidth(0.5);
+  pdf.roundedRect(marginX, y, contentW, heroH, 4, 4, 'S');
 
+  let hy = y + heroPadTop;
   pdf.setFont('helvetica', 'bold');
-  pdf.setFontSize(24);
-  pdf.setTextColor(BRAND_DARK);
-  pdf.text('Programme de formation', pageW / 2, y, { align: 'center' });
-  y += 13;
-  pdf.setFontSize(19);
+  pdf.setFontSize(11);
+  pdf.setTextColor(MUTED);
+  pdf.text('PROGRAMME DE FORMATION', pageW / 2, hy, { align: 'center', charSpace: 0.5 });
+  hy += 11;
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(22);
   pdf.setTextColor(BRAND_GREEN);
-  pdf.text(formation, pageW / 2, y, { align: 'center' });
-  y += 14;
-
-  if (curso) {
-    const details = [
-      curso.duracao_semanas_padrao ? `${curso.duracao_semanas_padrao} semaines` : null,
-      (curso.horas_sabado_padrao || curso.horas_domingo_padrao)
-        ? `Samedi ${curso.horas_sabado_padrao || 0}h · Dimanche ${curso.horas_domingo_padrao || 0}h` : null,
-    ].filter(Boolean).join('   —   ');
-    if (details) {
-      pdf.setFont('helvetica', 'normal');
-      pdf.setFontSize(11);
-      pdf.setTextColor('#475569');
-      pdf.text(details, pageW / 2, y, { align: 'center' });
-      y += 9;
-    }
+  pdf.text(formation, pageW / 2, hy, { align: 'center' });
+  hy += 10;
+  if (details) {
+    pdf.setFont('helvetica', 'normal');
+    pdf.setFontSize(10.5);
+    pdf.setTextColor('#475569');
+    pdf.text(details, pageW / 2, hy, { align: 'center' });
   }
+  y += heroH + 16;
 
   pdf.setFont('helvetica', 'normal');
   pdf.setFontSize(10);
   pdf.setTextColor(BRAND_GREEN);
   pdf.text(`${CONTACT_PHONE}   ·   ${CONTACT_EMAIL}`, pageW / 2, y, { align: 'center' });
 
-  // --- Content pages, grouped by week ---
+  // --- Content pages, grouped by week, each as a self-contained card ---
   y = newPage();
   const weeks = groupByWeek(template);
 
   weeks.forEach(([weekNum, entries]) => {
-    if (y > pageH - 40) y = newPage();
+    // Measure first — a card's background has to be drawn before its text,
+    // but its height depends on how many lines each entry wraps to.
+    const measured = entries.map(entry => {
+      const lines = pdf.setFont('helvetica', 'normal').setFontSize(9.5).splitTextToSize(entry.content, contentW - 12);
+      return { entry, lines, h: (entry.day ? 7 : 0) + lines.length * lineH };
+    });
+    const headerH = 16;
+    const padBottom = 8;
+    const cardH = headerH + measured.reduce((s, m) => s + m.h + 5, 0) + padBottom;
+
+    if (y + cardH > pageH - 18) y = newPage();
+
+    pdf.setFillColor(CARD_BG);
+    pdf.roundedRect(marginX, y, contentW, cardH, 3.5, 3.5, 'F');
     pdf.setFillColor(BRAND_GREEN);
-    pdf.roundedRect(marginX, y - 6.5, 42, 9, 2, 2, 'F');
+    pdf.rect(marginX, y + 1.5, 1.6, cardH - 3, 'F');
+
+    // Week number badge + title.
+    const badgeCx = marginX + 14;
+    const badgeCy = y + 13;
+    pdf.setFillColor(BRAND_GREEN);
+    pdf.circle(badgeCx, badgeCy, 6.2, 'F');
     pdf.setFont('helvetica', 'bold');
-    pdf.setFontSize(10.5);
+    pdf.setFontSize(10);
     pdf.setTextColor('#ffffff');
-    pdf.text(weekNum ? `SEMAINE ${weekNum}` : 'PROGRAMME', marginX + 21, y - 1.2, { align: 'center' });
-    y += 10;
+    pdf.text(String(weekNum || '•'), badgeCx, badgeCy + 1.3, { align: 'center' });
 
-    entries.forEach(entry => {
-      const lines = pdf.setFont('helvetica', 'normal').setFontSize(9.5).splitTextToSize(entry.content, contentW - 4);
-      const dayH = entry.day ? 5 : 0;
-      const needed = dayH + lines.length * lineH + 4;
-      if (y + needed > pageH - 18) y = newPage();
+    pdf.setFont('helvetica', 'bold');
+    pdf.setFontSize(12);
+    pdf.setTextColor(BRAND_DARK);
+    pdf.text(weekNum ? `Semaine ${weekNum}` : 'Programme', badgeCx + 11, badgeCy + 1.3);
 
+    let iy = y + headerH + 4;
+    measured.forEach(({ entry, lines, h }) => {
       if (entry.day) {
-        pdf.setFont('helvetica', 'bold');
-        pdf.setFontSize(9.5);
+        const label = entry.day.toUpperCase();
+        const labelW = pdf.setFont('helvetica', 'bold').setFontSize(7.5).getTextWidth(label) + 6;
+        pdf.setFillColor(BRAND_GREEN_SOFT);
+        pdf.roundedRect(marginX + 10, iy - 3.8, labelW, 5.5, 2, 2, 'F');
         pdf.setTextColor(BRAND_GREEN);
-        pdf.text(entry.day, marginX + 2, y);
-        y += dayH;
+        pdf.text(label, marginX + 10 + labelW / 2, iy, { align: 'center' });
+        iy += 7;
       }
       pdf.setFont('helvetica', 'normal');
       pdf.setFontSize(9.5);
       pdf.setTextColor(BRAND_DARK);
-      pdf.text(lines, marginX + 2, y);
-      y += lines.length * lineH + 4;
+      pdf.text(lines, marginX + 10, iy);
+      iy += lines.length * lineH + 5;
     });
-    y += 4;
+
+    y += cardH + 7;
   });
+
+  // --- Closing page: the institution's other formations ---
+  y = newPage();
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(16);
+  pdf.setTextColor(BRAND_DARK);
+  const introLines = pdf.splitTextToSize(`Panacée Éducation gen lòt Fòmasyon tankou:`, contentW);
+  pdf.text(introLines, marginX, y);
+  y += introLines.length * 7 + 10;
+
+  const others = ALL_FORMATIONS.filter(f => f !== formation);
+  const rowH = 20;
+  others.forEach(name => {
+    if (y + rowH > pageH - 18) y = newPage();
+    pdf.setFillColor(CARD_BG);
+    pdf.roundedRect(marginX, y, contentW, rowH, 3.5, 3.5, 'F');
+    pdf.setFillColor(BRAND_GREEN);
+    pdf.circle(marginX + 12, y + rowH / 2, 7, 'F');
+    pdf.setFont('helvetica', 'bold');
+    pdf.setFontSize(13);
+    pdf.setTextColor('#ffffff');
+    pdf.text(name.charAt(0).toUpperCase(), marginX + 12, y + rowH / 2 + 1.5, { align: 'center' });
+    pdf.setFont('helvetica', 'bold');
+    pdf.setFontSize(12);
+    pdf.setTextColor(BRAND_DARK);
+    pdf.text(name, marginX + 24, y + rowH / 2 + 1.5);
+    y += rowH + 6;
+  });
+
+  y += 8;
+  const ctaH = 30;
+  if (y + ctaH > pageH - 18) y = newPage();
+  pdf.setFillColor(BRAND_GREEN);
+  pdf.roundedRect(marginX, y, contentW, ctaH, 4, 4, 'F');
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(11);
+  pdf.setTextColor('#ffffff');
+  pdf.text('Pou plis enfòmasyon, kontakte nou', pageW / 2, y + 12, { align: 'center' });
+  pdf.setFont('helvetica', 'normal');
+  pdf.setFontSize(10.5);
+  pdf.text(`${CONTACT_PHONE}   ·   ${CONTACT_EMAIL}`, pageW / 2, y + 21, { align: 'center' });
 
   // Page numbers, now that the total is known.
   for (let i = 1; i <= page; i++) {
