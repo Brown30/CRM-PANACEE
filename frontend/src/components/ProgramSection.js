@@ -2,11 +2,13 @@ import { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import { ClipboardList, Sparkles, User, Download } from 'lucide-react';
+import { ClipboardList, Sparkles, User, Download, FileDown } from 'lucide-react';
 import { toast } from 'sonner';
 import { formatDateFr } from '@/lib/finance';
 import { PROGRAM_TEMPLATES } from '@/lib/programTemplates';
 import { downloadProgramImage } from '@/lib/programImage';
+import { buildProgrammePdf } from '@/lib/programmePdf';
+import { slugifyFileName } from '@/lib/certificate';
 
 // Shared between the pedagogia/admin course detail page (manage=true: can
 // assign a professeur and generate the program from the formation's
@@ -20,6 +22,7 @@ export default function ProgramSection({ marathon, manage, onMarathonUpdate }) {
   const [loading, setLoading] = useState(true);
   const [professeurs, setProfesseurs] = useState([]);
   const [generating, setGenerating] = useState(false);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
 
   const fetchTopics = useCallback(async () => {
     try {
@@ -71,6 +74,15 @@ export default function ProgramSection({ marathon, manage, onMarathonUpdate }) {
   const progress = topics.length > 0 ? Math.round((completedCount / topics.length) * 100) : 0;
   const hasTemplate = !!PROGRAM_TEMPLATES[marathon.formation];
 
+  const handleDownloadPdf = async () => {
+    setDownloadingPdf(true);
+    try {
+      const pdf = await buildProgrammePdf({ formation: marathon.formation });
+      pdf.save(`Programme_${slugifyFileName(marathon.formation)}.pdf`);
+    } catch (err) { toast.error(err.message || 'Erreur génération du PDF'); }
+    setDownloadingPdf(false);
+  };
+
   if (loading) return (
     <div className="flex justify-center py-10">
       <div className="w-6 h-6 border-3 border-purple-500 border-t-transparent rounded-full animate-spin" />
@@ -79,6 +91,18 @@ export default function ProgramSection({ marathon, manage, onMarathonUpdate }) {
 
   return (
     <div className="space-y-4" data-testid="program-section">
+      {hasTemplate && (
+        <Button
+          type="button" variant="outline"
+          className="w-full h-10 rounded-xl text-sm flex items-center justify-center gap-2 border-emerald-200 text-emerald-700 hover:bg-emerald-50"
+          onClick={handleDownloadPdf}
+          disabled={downloadingPdf}
+          data-testid="program-download-pdf-btn"
+        >
+          <FileDown className="w-4 h-4" /> {downloadingPdf ? 'Génération...' : 'Télécharger le programme (PDF)'}
+        </Button>
+      )}
+
       {manage && (
         <div className="bg-white rounded-2xl border border-slate-200/60 shadow-sm p-4 space-y-3">
           <div>
