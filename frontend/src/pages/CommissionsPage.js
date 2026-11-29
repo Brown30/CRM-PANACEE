@@ -79,9 +79,25 @@ export default function CommissionsPage() {
         isAdmin ? api.get('/users/vendeurs', { params: { marathon_id: marathonId } }) : Promise.resolve({ data: { vendeurs: [] } })
       ]);
       setSummary(sumRes.data);
-      setCommissionVendors(commRes.data.vendors || []);
       setLimit(Number(commRes.data.participation_fee || 0));
       setVendeurs(vRes.data.vendeurs || []);
+
+      // /commissions only ever totals THIS course, and commission_payments is
+      // never tracked per-course (it's one lump sum per vendeur per month) —
+      // so there's no way to know how much of a past payment covered this
+      // course versus another. Showing that gross number as "owed" is exactly
+      // the bug being fixed here, so each vendor's real net figure (same
+      // /commissions/total used on their own screen, across every course) is
+      // fetched alongside it instead and becomes the number that matters.
+      const vendors = commRes.data.vendors || [];
+      if (isAdmin && vendors.length > 0) {
+        const netResults = await Promise.all(
+          vendors.map(v => api.get('/commissions/total', { params: { vendeur_id: v.vendeur_id } }).then(r => r.data).catch(() => null))
+        );
+        setCommissionVendors(vendors.map((v, i) => ({ ...v, net_total: netResults[i]?.total_commission ?? null })));
+      } else {
+        setCommissionVendors(vendors);
+      }
     } catch { toast.error('Erreur chargement du rapport'); }
     setLoadingReport(false);
   }, [api, marathonId, isAdmin, user, vendeurFilter]);
@@ -320,12 +336,23 @@ export default function CommissionsPage() {
                       <p className="text-sm font-semibold text-slate-800">{v.vendeur_name}</p>
                       <p className="text-xs text-slate-400">{v.full_count} payé(s) intégralement · {v.pending_count} en attente</p>
                     </div>
+                    {/* The real, net figure — every course this vendeur has
+                        leads in, minus whatever's already been marked paid in
+                        commission_payments. This is the number that answers
+                        "do we still owe them something", not the course-only
+                        one below it. */}
                     <div className="text-right">
-                      <p className="text-xs text-slate-400">Déjà à recevoir</p>
-                      <p className="text-lg font-bold text-emerald-700">{formatAmount(v.total_commission)} HTG</p>
+                      <p className="text-xs text-slate-400">Net à recevoir (tous cours, déjà payé déduit)</p>
+                      <p className="text-lg font-bold text-emerald-700">{v.net_total !== null ? `${formatAmount(v.net_total)} HTG` : '—'}</p>
                     </div>
                   </div>
-                  <div className="flex flex-wrap gap-3 mt-2 text-xs text-slate-500">
+                  {/* Brut, ce cours seulement — commission_payments n'est jamais
+                      suivi par cours (un seul montant par vendeur par mois),
+                      donc impossible de dire combien de ça a déjà été payé.
+                      Gardé ici seulement comme info historique, jamais comme
+                      "à recevoir". */}
+                  <p className="text-xs text-slate-400 mt-2">Généré sur « {selectedMarathon?.name} » depuis le début (brut, à titre informatif) :</p>
+                  <div className="flex flex-wrap gap-3 mt-1 text-xs text-slate-500">
                     <span>Inscription: {formatAmount(v.inscription_commission)} HTG</span>
                     <span>Participation: {formatAmount(v.participation_commission)} HTG</span>
                     {v.potential_commission > 0 && <span className="text-blue-600">Potentiel si tout paie: +{formatAmount(v.potential_commission)} HTG</span>}
