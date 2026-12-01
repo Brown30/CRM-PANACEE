@@ -52,3 +52,20 @@ export const TASK_STATUS_LABEL = {
   approved: 'Terminée',
   rejected: 'Rejetée',
 };
+
+// "il y a 3 heures" — shown both to whoever assigned the task (when they
+// added it) and to the assignee (when they received it), from the same
+// created_at.
+export function relativeTimeFr(iso, now = new Date()) {
+  if (!iso) return '';
+  const diffMs = now.getTime() - new Date(iso).getTime();
+  const min = Math.floor(diffMs / 60000);
+  if (min < 1) return "à l'instant";
+  if (min < 60) return `il y a ${min} minute${min > 1 ? 's' : ''}`;
+  const h = Math.floor(min / 60);
+  if (h < 24) return `il y a ${h} heure${h > 1 ? 's' : ''}`;
+  const d = Math.floor(h / 24);
+  if (d < 30) return `il y a ${d} jour${d > 1 ? 's' : ''}`;
+  const mo = Math.floor(d / 30);
+  return `il y a ${mo} mois`;
+}
