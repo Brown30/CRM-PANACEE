@@ -17,7 +17,7 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import {
   ArrowLeft, LogOut, Plus, CheckCircle2, Clock, AlertTriangle, Users, Gauge,
   CalendarClock, MessageCircleQuestion, ShieldCheck, ImageDown, ListTodo, CheckCheck, BarChart3,
-  ChevronDown
+  ChevronDown, Pencil, Trash2
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { formatDateFr } from '@/lib/finance';
@@ -60,6 +60,12 @@ export default function TasksPage() {
   const [showCreate, setShowCreate] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
+  // null while creating a new task; the task's id while editing an existing
+  // one (same dialog, reused).
+  const [editingTaskId, setEditingTaskId] = useState(null);
+  // A delete needs its own explicit confirmation, same reasoning as marking
+  // a task done — not something a stray tap should be able to do.
+  const [deletingTask, setDeletingTask] = useState(null);
   // When approving, lets the manager correct the completion time instead of
   // trusting whatever the assignee self-reported.
   const [approving, setApproving] = useState(null);
@@ -128,27 +134,58 @@ export default function TasksPage() {
     }).filter(r => r.score !== null).sort((a, b) => a.score - b.score);
   }, [users, tasks, canManageTasks]);
 
+  const closeCreateDialog = () => {
+    setShowCreate(false);
+    setEditingTaskId(null);
+    setForm(EMPTY_FORM);
+  };
+
+  const openEdit = (task) => {
+    setEditingTaskId(task.id);
+    setForm({
+      title: task.title || '',
+      description: task.description || '',
+      assigned_to: task.assigned_to || '',
+      due_date: task.due_date || '',
+      due_time: task.due_time || '',
+    });
+    setShowCreate(true);
+  };
+
   const handleCreate = async () => {
     if (!form.title.trim() || !form.assigned_to) { toast.error('Tâche et responsable requis'); return; }
     setSaving(true);
     try {
       const assignee = users.find(u => u.id === form.assigned_to);
-      await api.post('/tasks', {
+      const payload = {
         title: form.title.trim(),
         description: form.description.trim() || null,
         assigned_to: form.assigned_to,
         assigned_to_name: assignee?.name || null,
-        created_by: user.id,
-        created_by_name: user.name,
         due_date: form.due_date || null,
         due_time: form.due_date ? (form.due_time || null) : null,
-      });
-      toast.success('Tâche créée');
-      setShowCreate(false);
-      setForm(EMPTY_FORM);
+      };
+      if (editingTaskId) {
+        await api.put(`/tasks/${editingTaskId}`, payload);
+        toast.success('Tâche modifiée');
+      } else {
+        await api.post('/tasks', { ...payload, created_by: user.id, created_by_name: user.name });
+        toast.success('Tâche créée');
+      }
+      closeCreateDialog();
       fetchData();
-    } catch (err) { toast.error(err.message || 'Erreur création'); }
+    } catch (err) { toast.error(err.message || 'Erreur'); }
     setSaving(false);
+  };
+
+  const handleDelete = async () => {
+    const task = deletingTask;
+    setDeletingTask(null);
+    try {
+      await api.delete(`/tasks/${task.id}`);
+      toast.success('Tâche supprimée');
+      fetchData();
+    } catch (err) { toast.error(err.message || 'Erreur'); }
   };
 
   const handleConfirmDone = async () => {
@@ -242,11 +279,21 @@ export default function TasksPage() {
               {done && t.approved_completed_at && <span>· Terminée {relativeTimeFr(t.approved_completed_at)}</span>}
             </div>
           </div>
-          <div className="flex flex-col gap-2 shrink-0">
+          <div className="flex flex-col items-end gap-2 shrink-0">
             {showDoneButton && t.status === 'pending' && (
               <Button size="sm" className="h-9 text-xs rounded-xl bg-emerald-600 hover:bg-emerald-700" onClick={() => setConfirmingDone(t)} data-testid={`mark-done-btn-${t.id}`}>
                 <CheckCircle2 className="w-3.5 h-3.5 mr-1" /> Terminé
               </Button>
+            )}
+            {canManageTasks && t.created_by === user.id && (
+              <div className="flex gap-1">
+                <button onClick={() => openEdit(t)} className="text-slate-400 hover:text-indigo-600 p-1.5 rounded-lg hover:bg-slate-100" title="Modifier" data-testid={`edit-task-btn-${t.id}`}>
+                  <Pencil className="w-3.5 h-3.5" />
+                </button>
+                <button onClick={() => setDeletingTask(t)} className="text-slate-400 hover:text-red-600 p-1.5 rounded-lg hover:bg-slate-100" title="Supprimer" data-testid={`delete-task-btn-${t.id}`}>
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
             )}
           </div>
         </div>
@@ -331,7 +378,7 @@ export default function TasksPage() {
         </div>
 
         {canManageTasks && (
-          <Button onClick={() => setShowCreate(true)} className="w-full h-11 rounded-2xl flex items-center justify-center gap-2 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white font-semibold shadow-md" data-testid="task-create-btn">
+          <Button onClick={() => { setEditingTaskId(null); setForm(EMPTY_FORM); setShowCreate(true); }} className="w-full h-11 rounded-2xl flex items-center justify-center gap-2 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white font-semibold shadow-md" data-testid="task-create-btn">
             <Plus className="w-4 h-4" /> Nouvelle tâche
           </Button>
         )}
@@ -511,12 +558,12 @@ export default function TasksPage() {
         )}
       </div>
 
-      {/* Nouvelle tâche */}
-      <Dialog open={showCreate} onOpenChange={(open) => { if (!open) { setShowCreate(false); setForm(EMPTY_FORM); } }}>
+      {/* Nouvelle tâche / modification */}
+      <Dialog open={showCreate} onOpenChange={(open) => { if (!open) closeCreateDialog(); }}>
         <DialogContent className="max-w-sm rounded-2xl">
           <DialogHeader>
-            <DialogTitle style={{ fontFamily: "'Outfit', sans-serif" }}>Nouvelle tâche</DialogTitle>
-            <DialogDescription>Elle apparaîtra directement chez le responsable choisi</DialogDescription>
+            <DialogTitle style={{ fontFamily: "'Outfit', sans-serif" }}>{editingTaskId ? 'Modifier la tâche' : 'Nouvelle tâche'}</DialogTitle>
+            <DialogDescription>{editingTaskId ? 'Les changements sont visibles immédiatement chez le responsable.' : 'Elle apparaîtra directement chez le responsable choisi'}</DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
             <div>
@@ -549,7 +596,26 @@ export default function TasksPage() {
           </div>
           <DialogFooter>
             <Button onClick={handleCreate} disabled={saving} className="btn-primary w-full" data-testid="task-create-submit">
-              {saving ? 'Création...' : 'Créer la tâche'}
+              {saving ? 'Enregistrement...' : editingTaskId ? 'Enregistrer les modifications' : 'Créer la tâche'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Suppression — confirmation explicite, comme pour marquer terminé */}
+      <Dialog open={!!deletingTask} onOpenChange={(open) => !open && setDeletingTask(null)}>
+        <DialogContent className="max-w-sm rounded-2xl">
+          <DialogHeader>
+            <div className="w-11 h-11 rounded-full bg-red-50 flex items-center justify-center mb-2">
+              <Trash2 className="w-5 h-5 text-red-600" />
+            </div>
+            <DialogTitle style={{ fontFamily: "'Outfit', sans-serif" }}>Supprimer cette tâche ?</DialogTitle>
+            <DialogDescription>"{deletingTask?.title}" sera définitivement supprimée.</DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="flex gap-2 sm:gap-2">
+            <Button variant="outline" className="flex-1 rounded-xl" onClick={() => setDeletingTask(null)}>Annuler</Button>
+            <Button className="flex-1 rounded-xl bg-red-600 hover:bg-red-700" onClick={handleDelete} data-testid="confirm-delete-btn">
+              Oui, supprimer
             </Button>
           </DialogFooter>
         </DialogContent>
