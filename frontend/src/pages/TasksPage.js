@@ -13,12 +13,13 @@ import {
 } from '@/components/ui/select';
 import {
   ArrowLeft, LogOut, Plus, CheckCircle2, Clock, AlertTriangle, Users, Gauge,
-  CalendarClock, MessageCircleQuestion, ShieldCheck, ImageDown, ListTodo, CheckCheck
+  CalendarClock, MessageCircleQuestion, ShieldCheck, ImageDown, ListTodo, CheckCheck, BarChart3
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { formatDateFr } from '@/lib/finance';
 import {
-  computeProductivityScore, getProductivityTier, isTaskOverdue, TASK_STATUS_LABEL, relativeTimeFr
+  computeProductivityScore, getProductivityTier, isTaskOverdue, TASK_STATUS_LABEL, relativeTimeFr,
+  computeWeeklyReport
 } from '@/lib/tasks';
 import { downloadTaskReminderImage } from '@/lib/taskReminderImage';
 
@@ -43,6 +44,10 @@ export default function TasksPage() {
   // Finishing a task needs an intentional second tap, not a single slip —
   // this holds which task that confirmation dialog is currently open for.
   const [confirmingDone, setConfirmingDone] = useState(null);
+  // Managers see everyone in one list by default and narrow it down by
+  // deselecting people — null means "not initialized yet" (before the
+  // people list has loaded), distinct from an empty Set (nobody selected).
+  const [selectedIds, setSelectedIds] = useState(null);
 
   const fetchData = useCallback(async () => {
     setLoading(true);
@@ -53,15 +58,25 @@ export default function TasksPage() {
     if (canManageTasks) {
       try {
         const { data } = await api.get('/users');
-        setUsers((data.users || [])
+        const list = (data.users || [])
           .filter(u => u.active !== false)
-          .filter(u => !HIDDEN_FROM_ASSIGNEE_LIST.includes((u.name || '').trim().toLowerCase())));
+          .filter(u => !HIDDEN_FROM_ASSIGNEE_LIST.includes((u.name || '').trim().toLowerCase()));
+        setUsers(list);
+        setSelectedIds(prev => prev || new Set(list.map(u => u.id)));
       } catch (err) { toast.error(err.message || 'Erreur chargement des utilisateurs'); }
     }
     setLoading(false);
   }, [api, user, canManageTasks]);
 
   useEffect(() => { fetchData(); }, [fetchData]);
+
+  const togglePerson = (id) => {
+    setSelectedIds(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  };
 
   const myTasks = useMemo(
     () => tasks.filter(t => t.assigned_to === user.id).sort((a, b) => (a.due_date || '9999') < (b.due_date || '9999') ? -1 : 1),
@@ -213,18 +228,22 @@ export default function TasksPage() {
     </div>
   );
 
+  // Managers browse one unified list (everyone's tasks, narrowed by the
+  // people filter below); everyone else only ever has their own anyway —
+  // tasks is already scoped to assigned_to=user.id for them server-side.
+  const visibleTasks = canManageTasks
+    ? tasks.filter(t => selectedIds?.has(t.assigned_to))
+    : myTasks;
+
   // Separate, clearly-labeled places for pending vs. finished — a task
   // approved (or rejected) moves itself out of "En attente" automatically,
   // nothing to reconcile by hand.
-  const myPending = myTasks.filter(t => t.status === 'pending' || t.status === 'completed_pending_approval');
-  const myDone = myTasks.filter(t => t.status === 'approved');
-  const myRejected = myTasks.filter(t => t.status === 'rejected');
+  const visiblePending = visibleTasks.filter(t => t.status === 'pending' || t.status === 'completed_pending_approval')
+    .sort((a, b) => (a.due_date || '9999') < (b.due_date || '9999') ? -1 : 1);
+  const visibleDone = visibleTasks.filter(t => t.status === 'approved');
+  const visibleRejected = visibleTasks.filter(t => t.status === 'rejected');
 
-  // Everyone else's still-open work, for the coordinator/admins to nudge —
-  // the ones already awaiting approval are handled in that section above.
-  const teamPending = canManageTasks
-    ? tasks.filter(t => t.status === 'pending' && t.assigned_to !== user.id)
-    : [];
+  const weeklyReport = computeWeeklyReport(visibleTasks);
 
   return (
     <div className="min-h-screen bg-slate-50" data-testid="tasks-page">
@@ -295,40 +314,89 @@ export default function TasksPage() {
           </div>
         )}
 
-        <div className="space-y-2.5" data-testid="my-tasks-pending">
-          <h3 className="font-semibold text-slate-800 text-sm px-1 flex items-center gap-1.5" style={{ fontFamily: "'Outfit', sans-serif" }}>
-            <ListTodo className="w-4 h-4 text-indigo-500" /> Mes tâches en attente
+        {canManageTasks && users.length > 1 && (
+          <div className="bg-white rounded-2xl border border-slate-200/60 shadow-sm p-3" data-testid="tasks-people-filter">
+            <p className="text-xs font-semibold text-slate-500 px-1 mb-2">Filtrer par personne</p>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                onClick={() => setSelectedIds(new Set(users.map(u => u.id)))}
+                className={`text-xs px-3 py-1.5 rounded-full font-medium border ${
+                  selectedIds?.size === users.length ? 'bg-indigo-600 border-indigo-600 text-white' : 'bg-white border-slate-200 text-slate-500 hover:border-indigo-300'
+                }`}
+              >
+                Tous
+              </button>
+              {users.map(u => (
+                <button
+                  key={u.id}
+                  onClick={() => togglePerson(u.id)}
+                  data-testid={`tasks-filter-${u.id}`}
+                  className={`text-xs px-3 py-1.5 rounded-full font-medium border ${
+                    selectedIds?.has(u.id) ? 'bg-indigo-50 border-indigo-200 text-indigo-700' : 'bg-white border-slate-200 text-slate-400'
+                  }`}
+                >
+                  {u.name}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div className="bg-white rounded-2xl border border-slate-200/60 shadow-sm p-4" data-testid="weekly-report">
+          <h3 className="font-semibold text-slate-800 text-sm flex items-center gap-1.5 mb-3" style={{ fontFamily: "'Outfit', sans-serif" }}>
+            <BarChart3 className="w-4 h-4 text-indigo-500" /> Rapport — cette semaine
           </h3>
-          {myPending.map(t => renderTaskCard(t, { showDoneButton: true }))}
-          {myPending.length === 0 && (
+          <div className="grid grid-cols-4 gap-2 text-center">
+            <div>
+              <p className="text-xl font-bold text-slate-800" style={{ fontFamily: "'Outfit', sans-serif" }}>{weeklyReport.total}</p>
+              <p className="text-[11px] text-slate-400 mt-0.5">Total</p>
+            </div>
+            <div>
+              <p className="text-xl font-bold text-emerald-600" style={{ fontFamily: "'Outfit', sans-serif" }}>{weeklyReport.completed}</p>
+              <p className="text-[11px] text-slate-400 mt-0.5">Terminées</p>
+            </div>
+            <div>
+              <p className="text-xl font-bold text-red-500" style={{ fontFamily: "'Outfit', sans-serif" }}>{weeklyReport.completedLate + weeklyReport.overduePending}</p>
+              <p className="text-[11px] text-slate-400 mt-0.5">En retard</p>
+            </div>
+            <div>
+              <p className="text-xl font-bold text-amber-500" style={{ fontFamily: "'Outfit', sans-serif" }}>{weeklyReport.pending}</p>
+              <p className="text-[11px] text-slate-400 mt-0.5">En attente</p>
+            </div>
+          </div>
+        </div>
+
+        <div className="space-y-2.5" data-testid="tasks-pending-list">
+          <h3 className="font-semibold text-slate-800 text-sm px-1 flex items-center gap-1.5" style={{ fontFamily: "'Outfit', sans-serif" }}>
+            <ListTodo className="w-4 h-4 text-indigo-500" /> {canManageTasks ? 'Tâches en attente' : 'Mes tâches en attente'}
+            <span className="text-xs font-semibold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full">{visiblePending.length}</span>
+          </h3>
+          {visiblePending.map(t => renderTaskCard(t, {
+            showAssignee: canManageTasks,
+            showDoneButton: t.assigned_to === user.id,
+            showImageButton: canManageTasks,
+          }))}
+          {visiblePending.length === 0 && (
             <div className="bg-white rounded-2xl border border-slate-200/60 shadow-sm p-8 text-center">
               <p className="text-sm text-slate-400">Aucune tâche en attente</p>
             </div>
           )}
         </div>
 
-        {canManageTasks && teamPending.length > 0 && (
-          <div className="space-y-2.5" data-testid="team-tasks-pending">
-            <h3 className="font-semibold text-slate-800 text-sm px-1 flex items-center gap-1.5" style={{ fontFamily: "'Outfit', sans-serif" }}>
-              <Users className="w-4 h-4 text-indigo-500" /> Tâches de l'équipe en attente
-            </h3>
-            {teamPending.map(t => renderTaskCard(t, { showAssignee: true, showImageButton: true }))}
-          </div>
-        )}
-
-        {myDone.length > 0 && (
-          <div className="space-y-2.5" data-testid="my-tasks-done">
+        {visibleDone.length > 0 && (
+          <div className="space-y-2.5" data-testid="tasks-done-list">
             <h3 className="font-semibold text-slate-800 text-sm px-1 flex items-center gap-1.5" style={{ fontFamily: "'Outfit', sans-serif" }}>
               <CheckCheck className="w-4 h-4 text-emerald-500" /> Tâches terminées
+              <span className="text-xs font-semibold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full">{visibleDone.length}</span>
             </h3>
-            {myDone.map(t => renderTaskCard(t))}
+            {visibleDone.map(t => renderTaskCard(t, { showAssignee: canManageTasks }))}
           </div>
         )}
 
-        {myRejected.length > 0 && (
-          <div className="space-y-2.5" data-testid="my-tasks-rejected">
+        {visibleRejected.length > 0 && (
+          <div className="space-y-2.5" data-testid="tasks-rejected-list">
             <h3 className="font-semibold text-slate-400 text-sm px-1">Tâches annulées</h3>
-            {myRejected.map(t => renderTaskCard(t))}
+            {visibleRejected.map(t => renderTaskCard(t, { showAssignee: canManageTasks }))}
           </div>
         )}
 

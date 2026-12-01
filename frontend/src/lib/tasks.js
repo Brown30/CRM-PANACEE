@@ -69,3 +69,36 @@ export function relativeTimeFr(iso, now = new Date()) {
   const mo = Math.floor(d / 30);
   return `il y a ${mo} mois`;
 }
+
+// Monday 00:00 to Sunday 23:59:59 containing `now`.
+function getWeekRange(now = new Date()) {
+  const day = now.getDay();
+  const diffToMonday = (day === 0 ? -6 : 1) - day;
+  const start = new Date(now);
+  start.setHours(0, 0, 0, 0);
+  start.setDate(now.getDate() + diffToMonday);
+  const end = new Date(start);
+  end.setDate(start.getDate() + 6);
+  end.setHours(23, 59, 59, 999);
+  return { start, end };
+}
+
+// A lightweight weekly snapshot — not meant to replace the score, just to
+// answer "how did this week go" in plain counts: scoped to whatever tasks
+// were due this week, for whichever person(s) the caller already filtered
+// `tasks` down to (one person, several, or the whole team).
+export function computeWeeklyReport(tasks, now = new Date()) {
+  const { start, end } = getWeekRange(now);
+  const inWeek = (tasks || []).filter(t => {
+    if (!t.due_date) return false;
+    const d = new Date(t.due_date);
+    return d >= start && d <= end;
+  });
+  return {
+    total: inWeek.length,
+    completed: inWeek.filter(t => t.status === 'approved').length,
+    completedLate: inWeek.filter(t => t.status === 'approved' && !wasCompletedOnTime(t)).length,
+    pending: inWeek.filter(t => t.status === 'pending' || t.status === 'completed_pending_approval').length,
+    overduePending: inWeek.filter(t => isTaskOverdue(t, now)).length,
+  };
+}
