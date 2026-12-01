@@ -28,6 +28,25 @@ const EMPTY_FORM = { title: '', description: '', assigned_to: '', due_date: '', 
 // account, and someone no longer on the team.
 const HIDDEN_FROM_ASSIGNEE_LIST = ['panacée éducation', 'peterson'];
 
+// One fixed, distinct color per person's name tag — assigned by position in
+// the (stable, alphabetical) people list, so two different people on screen
+// together never share a color, and a given person's tag looks the same
+// every time.
+const TAG_PALETTE = [
+  { bg: '#DBEAFE', text: '#1D4ED8' },
+  { bg: '#FCE7F3', text: '#BE185D' },
+  { bg: '#D1FAE5', text: '#047857' },
+  { bg: '#FEF3C7', text: '#B45309' },
+  { bg: '#EDE9FE', text: '#6D28D9' },
+  { bg: '#FFE4E6', text: '#BE123C' },
+  { bg: '#CFFAFE', text: '#0E7490' },
+  { bg: '#FFEDD5', text: '#C2410C' },
+  { bg: '#E0E7FF', text: '#4338CA' },
+  { bg: '#ECFCCB', text: '#4D7C0F' },
+  { bg: '#FAE8FF', text: '#A21CAF' },
+  { bg: '#E2E8F0', text: '#334155' },
+];
+
 export default function TasksPage() {
   const navigate = useNavigate();
   const { api, user, logout, canManageTasks } = useAuth();
@@ -91,6 +110,11 @@ export default function TasksPage() {
   );
 
   const userName = (id) => users.find(u => u.id === id)?.name || (id === user.id ? user.name : 'N/A');
+
+  const tagColorByUserId = useMemo(() => {
+    const sorted = [...users].sort((a, b) => a.name.localeCompare(b.name));
+    return Object.fromEntries(sorted.map((u, i) => [u.id, TAG_PALETTE[i % TAG_PALETTE.length]]));
+  }, [users]);
 
   const scoreByUser = useMemo(() => {
     if (!canManageTasks) return [];
@@ -185,7 +209,17 @@ export default function TasksPage() {
               <p className={`font-semibold ${done ? 'text-emerald-800' : 'text-slate-800'}`} style={{ fontFamily: "'Outfit', sans-serif" }}>{t.title}</p>
               {done && <CheckCheck className="w-4 h-4 text-emerald-600 shrink-0" />}
             </div>
-            {showAssignee && <p className="text-xs text-indigo-600 font-medium mt-0.5">{t.assigned_to_name || userName(t.assigned_to)}</p>}
+            {showAssignee && (
+              <span
+                className="inline-block text-xs font-semibold px-2 py-0.5 rounded-full mt-1"
+                style={{
+                  backgroundColor: (tagColorByUserId[t.assigned_to] || TAG_PALETTE[TAG_PALETTE.length - 1]).bg,
+                  color: (tagColorByUserId[t.assigned_to] || TAG_PALETTE[TAG_PALETTE.length - 1]).text,
+                }}
+              >
+                {t.assigned_to_name || userName(t.assigned_to)}
+              </span>
+            )}
             {t.description ? (
               <p className="text-sm text-slate-500 mt-1">{t.description}</p>
             ) : !done ? (
