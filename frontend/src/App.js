@@ -42,7 +42,6 @@ import ProfesseurFinanceCoursesPage from "@/pages/ProfesseurFinanceCoursesPage";
 import ProfesseurFinanceCourseDetailPage from "@/pages/ProfesseurFinanceCourseDetailPage";
 import VendeurHomePage from "@/pages/VendeurHomePage";
 import TasksPage from "@/pages/TasksPage";
-import TasksFab from "@/components/TasksFab";
 import AppLayout from "@/components/AppLayout";
 import FinanceLayout from "@/components/FinanceLayout";
 import PedagogieLayout from "@/components/PedagogieLayout";
@@ -156,7 +155,6 @@ function App() {
     <AuthProvider>
       <BrowserRouter>
         <Toaster position="top-right" richColors />
-        <TasksFab />
         <Routes>
           <Route path="/login" element={<LoginPage />} />
           <Route path="/verificar/:id" element={<VerifyCertificatePage />} />

@@ -9,23 +9,15 @@ import { toast } from 'sonner';
 export default function LoginPage() {
   const [code, setCode] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  const { login, user, canAccessFinance, canAccessPedagogie, isProfesseur } = useAuth();
+  const { login, user } = useAuth();
   const navigate = useNavigate();
 
+  // Everyone always picks a module first, even someone with only one real
+  // choice besides Productivité (e.g. a plain vendeur or a professeur) — the
+  // module list itself lives in ChooseModulePage, this just always sends
+  // people there instead of guessing a single destination per role.
   if (user) {
-    // A professeur only ever does one thing here — mark their own program's
-    // topics — so there's no module to choose between, just their courses. A
-    // plain vendeur (no finance/pedagogie flag) picks between Commercial and
-    // their own Paiement et Commission report instead of jumping straight
-    // into the marathon selector.
-    const destination = isProfesseur
-      ? '/mon-programme'
-      : (canAccessFinance || canAccessPedagogie)
-        ? '/choose-module'
-        : user.role === 'vendeur'
-          ? '/vendeur-home'
-          : '/select-marathon';
-    navigate(destination);
+    navigate('/choose-module');
     return null;
   }
 
@@ -34,21 +26,9 @@ export default function LoginPage() {
     if (!code.trim()) { toast.error('Veuillez entrer votre code'); return; }
     setIsLoading(true);
     try {
-      const loggedInUser = await login(code.trim());
+      await login(code.trim());
       toast.success('Connexion réussie');
-      // Module access is checked from the just-returned user rather than the
-      // context's canAccessFinance/canAccessPedagogie, which haven't re-rendered
-      // with the new user yet.
-      if (loggedInUser.role === 'professeur') {
-        navigate('/mon-programme');
-      } else {
-        const hasFinanceAccess = loggedInUser.role === 'admin_principal' || !!loggedInUser.can_access_finance;
-        const isAdminRole = loggedInUser.role === 'admin_principal' || loggedInUser.role === 'admin_secondary';
-        const hasPedagogieAccess = isAdminRole || loggedInUser.role === 'pedagogia' || loggedInUser.role === 'directeur_pedagogique' || !!loggedInUser.can_access_pedagogie;
-        if (hasFinanceAccess || hasPedagogieAccess) navigate('/choose-module');
-        else if (loggedInUser.role === 'vendeur') navigate('/vendeur-home');
-        else navigate('/select-marathon');
-      }
+      navigate('/choose-module');
     } catch (err) {
       toast.error(err.response?.data?.detail || err.message || 'Code invalide');
     }

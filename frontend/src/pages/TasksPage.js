@@ -11,14 +11,20 @@ import {
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue
 } from '@/components/ui/select';
-import { ArrowLeft, LogOut, ListChecks, Plus, CheckCircle2, Clock, AlertTriangle, Users, Gauge } from 'lucide-react';
+import {
+  ArrowLeft, LogOut, Plus, CheckCircle2, Clock, AlertTriangle, Users, Gauge,
+  CalendarClock, MessageCircleQuestion, ShieldCheck
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { formatDateFr } from '@/lib/finance';
 import {
-  computeProductivityScore, getProductivityTier, wasCompletedOnTime, isTaskOverdue, TASK_STATUS_LABEL
+  computeProductivityScore, getProductivityTier, isTaskOverdue, TASK_STATUS_LABEL, relativeTimeFr
 } from '@/lib/tasks';
 
 const EMPTY_FORM = { title: '', description: '', assigned_to: '', due_date: '', due_time: '' };
+// Not real people to assign work to — the institution's own placeholder
+// account, and someone no longer on the team.
+const HIDDEN_FROM_ASSIGNEE_LIST = ['panacée éducation', 'peterson'];
 
 export default function TasksPage() {
   const navigate = useNavigate();
@@ -33,6 +39,9 @@ export default function TasksPage() {
   // trusting whatever the assignee self-reported.
   const [approving, setApproving] = useState(null);
   const [approvalTime, setApprovalTime] = useState('');
+  // Finishing a task needs an intentional second tap, not a single slip —
+  // this holds which task that confirmation dialog is currently open for.
+  const [confirmingDone, setConfirmingDone] = useState(null);
 
   const fetchData = useCallback(async () => {
     setLoading(true);
@@ -43,7 +52,9 @@ export default function TasksPage() {
     if (canManageTasks) {
       try {
         const { data } = await api.get('/users');
-        setUsers((data.users || []).filter(u => u.active !== false));
+        setUsers((data.users || [])
+          .filter(u => u.active !== false)
+          .filter(u => !HIDDEN_FROM_ASSIGNEE_LIST.includes((u.name || '').trim().toLowerCase())));
       } catch (err) { toast.error(err.message || 'Erreur chargement des utilisateurs'); }
     }
     setLoading(false);
@@ -74,7 +85,7 @@ export default function TasksPage() {
   }, [users, tasks, canManageTasks]);
 
   const handleCreate = async () => {
-    if (!form.title.trim() || !form.assigned_to) { toast.error('Titre et responsable requis'); return; }
+    if (!form.title.trim() || !form.assigned_to) { toast.error('Tâche et responsable requis'); return; }
     setSaving(true);
     try {
       const assignee = users.find(u => u.id === form.assigned_to);
@@ -96,7 +107,9 @@ export default function TasksPage() {
     setSaving(false);
   };
 
-  const handleMarkDone = async (task) => {
+  const handleConfirmDone = async () => {
+    const task = confirmingDone;
+    setConfirmingDone(null);
     try {
       await api.put(`/tasks/${task.id}`, { status: 'completed_pending_approval', self_completed_at: new Date().toISOString() });
       toast.success('Marquée comme terminée, en attente de validation');
@@ -140,17 +153,19 @@ export default function TasksPage() {
     </div>
   );
 
+  const openTasks = myTasks.filter(t => t.status !== 'approved' && t.status !== 'rejected');
+
   return (
     <div className="min-h-screen bg-slate-50" data-testid="tasks-page">
-      <header className="sticky top-0 z-30 bg-white border-b border-slate-200/60">
-        <div className="max-w-2xl mx-auto px-4 md:px-6 py-3 flex items-center justify-between">
-          <button onClick={() => navigate(-1)} className="flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800">
-            <ArrowLeft className="w-4 h-4" /> Retour
+      <header className="sticky top-0 z-30 bg-gradient-to-r from-indigo-600 to-violet-600 shadow-sm">
+        <div className="max-w-2xl mx-auto px-4 md:px-6 py-4 flex items-center justify-between">
+          <button onClick={() => navigate('/choose-module')} className="flex items-center gap-1 text-sm text-indigo-100 hover:text-white transition-colors">
+            <ArrowLeft className="w-4 h-4" /> Modules
           </button>
-          <h1 className="font-bold text-slate-900 flex items-center gap-1.5" style={{ fontFamily: "'Outfit', sans-serif" }}>
-            <ListChecks className="w-4 h-4 text-indigo-500" /> Tâches
+          <h1 className="font-bold text-white flex items-center gap-1.5 text-base" style={{ fontFamily: "'Outfit', sans-serif" }}>
+            <Gauge className="w-4 h-4" /> Productivité
           </h1>
-          <Button variant="ghost" size="icon" onClick={() => { logout(); navigate('/login'); }} className="text-slate-400 hover:text-red-500 h-9 w-9">
+          <Button variant="ghost" size="icon" onClick={() => { logout(); navigate('/login'); }} className="text-indigo-100 hover:text-white hover:bg-white/10 h-9 w-9">
             <LogOut className="w-4 h-4" />
           </Button>
         </div>
@@ -159,23 +174,30 @@ export default function TasksPage() {
       <div className="max-w-2xl mx-auto p-4 md:p-6 space-y-5">
         {/* Nota de produtividade — c'est le vrai but du module, les tâches ne
             sont que la source de données. */}
-        <div className="bg-slate-900 rounded-2xl shadow-sm p-5 text-white" data-testid="my-productivity-score">
-          <p className="text-xs text-slate-400 font-semibold uppercase tracking-wide flex items-center gap-1.5">
+        <div className="relative overflow-hidden rounded-3xl shadow-lg p-6 text-white bg-gradient-to-br from-slate-900 via-slate-800 to-indigo-950" data-testid="my-productivity-score">
+          <div className="absolute -top-10 -right-10 w-40 h-40 rounded-full bg-indigo-500/20 blur-2xl" />
+          <p className="text-xs text-indigo-200 font-semibold uppercase tracking-widest flex items-center gap-1.5 relative">
             <Gauge className="w-3.5 h-3.5" /> Ma note de productivité
           </p>
           {myScore === null ? (
-            <p className="text-sm text-slate-400 mt-2">Pas encore assez de tâches pour calculer une note.</p>
+            <p className="text-sm text-slate-300 mt-3 relative">Pas encore assez de tâches pour calculer une note.</p>
           ) : (
-            <>
-              <p className="text-3xl font-bold mt-1" style={{ fontFamily: "'Outfit', sans-serif", color: myTier.color }}>
-                {myScore}% <span className="text-base font-normal text-slate-400">— {myTier.label}</span>
+            <div className="flex items-baseline gap-2 mt-2 relative">
+              <p className="text-4xl font-bold" style={{ fontFamily: "'Outfit', sans-serif", color: myTier.color }}>
+                {myScore}%
               </p>
-            </>
+              <span
+                className="text-xs font-semibold px-2.5 py-1 rounded-full"
+                style={{ backgroundColor: `${myTier.color}26`, color: myTier.color }}
+              >
+                {myTier.label}
+              </span>
+            </div>
           )}
         </div>
 
         {canManageTasks && (
-          <Button onClick={() => setShowCreate(true)} className="btn-primary w-full flex items-center justify-center gap-2" data-testid="task-create-btn">
+          <Button onClick={() => setShowCreate(true)} className="w-full h-11 rounded-2xl flex items-center justify-center gap-2 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white font-semibold shadow-md" data-testid="task-create-btn">
             <Plus className="w-4 h-4" /> Nouvelle tâche
           </Button>
         )}
@@ -188,7 +210,7 @@ export default function TasksPage() {
             {pendingApproval.map(t => (
               <div key={t.id} className="bg-amber-50 rounded-xl p-3 text-sm" data-testid={`approval-row-${t.id}`}>
                 <p className="font-medium text-slate-800">{t.title}</p>
-                <p className="text-xs text-slate-500">{userName(t.assigned_to)} · déclarée terminée le {new Date(t.self_completed_at).toLocaleString('fr-FR')}</p>
+                <p className="text-xs text-slate-500">{userName(t.assigned_to)} · déclarée terminée {relativeTimeFr(t.self_completed_at)}</p>
                 <div className="flex gap-2 mt-2">
                   <Button size="sm" className="h-8 text-xs bg-emerald-600 hover:bg-emerald-700" onClick={() => openApproval(t)} data-testid={`approve-btn-${t.id}`}>
                     Approuver
@@ -202,26 +224,42 @@ export default function TasksPage() {
           </div>
         )}
 
-        <div className="bg-white rounded-2xl border border-slate-200/60 shadow-sm p-4 space-y-2" data-testid="my-tasks-list">
-          <h3 className="font-semibold text-slate-800 text-sm" style={{ fontFamily: "'Outfit', sans-serif" }}>Mes tâches</h3>
-          {myTasks.filter(t => t.status !== 'approved' && t.status !== 'rejected').map(t => {
+        <div className="space-y-2.5" data-testid="my-tasks-list">
+          <h3 className="font-semibold text-slate-800 text-sm px-1" style={{ fontFamily: "'Outfit', sans-serif" }}>Mes tâches</h3>
+          {openTasks.map(t => {
             const overdue = isTaskOverdue(t);
+            const waitingApproval = t.status === 'completed_pending_approval';
             return (
-              <div key={t.id} className={`rounded-xl p-3 text-sm ${overdue ? 'bg-red-50' : 'bg-slate-50'}`} data-testid={`task-row-${t.id}`}>
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="font-medium text-slate-800">{t.title}</p>
-                    {t.description && <p className="text-xs text-slate-500 mt-0.5">{t.description}</p>}
+              <div
+                key={t.id}
+                className={`rounded-2xl p-4 shadow-sm border transition-all ${
+                  overdue ? 'bg-red-50 border-red-200' : waitingApproval ? 'bg-amber-50 border-amber-200' : 'bg-white border-slate-200/60'
+                }`}
+                data-testid={`task-row-${t.id}`}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <p className="font-semibold text-slate-800" style={{ fontFamily: "'Outfit', sans-serif" }}>{t.title}</p>
+                    {t.description ? (
+                      <p className="text-sm text-slate-500 mt-1">{t.description}</p>
+                    ) : (
+                      <p className="text-xs text-slate-400 mt-1 flex items-center gap-1 italic">
+                        <MessageCircleQuestion className="w-3 h-3" /> Pas de description — contactez le responsable en cas de doute
+                      </p>
+                    )}
                     {t.due_date && (
-                      <p className={`text-xs mt-1 flex items-center gap-1 ${overdue ? 'text-red-600 font-medium' : 'text-slate-400'}`}>
-                        {overdue && <AlertTriangle className="w-3 h-3" />}
+                      <p className={`text-xs mt-2 flex items-center gap-1 font-medium ${overdue ? 'text-red-600' : 'text-slate-500'}`}>
+                        {overdue ? <AlertTriangle className="w-3.5 h-3.5" /> : <CalendarClock className="w-3.5 h-3.5" />}
                         Échéance : {formatDateFr(t.due_date)}{t.due_time && ` à ${t.due_time}`}
                       </p>
                     )}
-                    <p className="text-xs text-slate-400 mt-1">{TASK_STATUS_LABEL[t.status]}{canManageTasks && ` · assignée par ${t.created_by_name}`}</p>
+                    <div className="flex items-center gap-2 mt-2 text-xs text-slate-400 flex-wrap">
+                      <span className="px-2 py-0.5 rounded-full bg-slate-100">{TASK_STATUS_LABEL[t.status]}</span>
+                      <span>Ajoutée {relativeTimeFr(t.created_at)}{t.created_by_name ? ` par ${t.created_by_name}` : ''}</span>
+                    </div>
                   </div>
                   {t.status === 'pending' && (
-                    <Button size="sm" className="h-8 text-xs shrink-0" onClick={() => handleMarkDone(t)} data-testid={`mark-done-btn-${t.id}`}>
+                    <Button size="sm" className="h-9 text-xs shrink-0 rounded-xl bg-emerald-600 hover:bg-emerald-700" onClick={() => setConfirmingDone(t)} data-testid={`mark-done-btn-${t.id}`}>
                       <CheckCircle2 className="w-3.5 h-3.5 mr-1" /> Terminé
                     </Button>
                   )}
@@ -229,8 +267,10 @@ export default function TasksPage() {
               </div>
             );
           })}
-          {myTasks.filter(t => t.status !== 'approved' && t.status !== 'rejected').length === 0 && (
-            <p className="text-sm text-slate-400 text-center py-6">Aucune tâche en cours</p>
+          {openTasks.length === 0 && (
+            <div className="bg-white rounded-2xl border border-slate-200/60 shadow-sm p-8 text-center">
+              <p className="text-sm text-slate-400">Aucune tâche en cours</p>
+            </div>
           )}
         </div>
 
@@ -264,7 +304,7 @@ export default function TasksPage() {
           </DialogHeader>
           <div className="space-y-3">
             <div>
-              <Label className="text-xs font-semibold text-slate-500">Titre</Label>
+              <Label className="text-xs font-semibold text-slate-500">Tâche</Label>
               <Input value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} className="input-field mt-1" placeholder="Ex: Préparer la liste des participants" />
             </div>
             <div>
@@ -294,6 +334,25 @@ export default function TasksPage() {
           <DialogFooter>
             <Button onClick={handleCreate} disabled={saving} className="btn-primary w-full" data-testid="task-create-submit">
               {saving ? 'Création...' : 'Créer la tâche'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Confirmation avant de marquer terminé — volontaire, pas accidentel */}
+      <Dialog open={!!confirmingDone} onOpenChange={(open) => !open && setConfirmingDone(null)}>
+        <DialogContent className="max-w-sm rounded-2xl">
+          <DialogHeader>
+            <div className="w-11 h-11 rounded-full bg-emerald-50 flex items-center justify-center mb-2">
+              <ShieldCheck className="w-5 h-5 text-emerald-600" />
+            </div>
+            <DialogTitle style={{ fontFamily: "'Outfit', sans-serif" }}>Confirmer la fin de la tâche ?</DialogTitle>
+            <DialogDescription>"{confirmingDone?.title}" sera marquée terminée et envoyée pour validation.</DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="flex gap-2 sm:gap-2">
+            <Button variant="outline" className="flex-1 rounded-xl" onClick={() => setConfirmingDone(null)}>Annuler</Button>
+            <Button className="flex-1 rounded-xl bg-emerald-600 hover:bg-emerald-700" onClick={handleConfirmDone} data-testid="confirm-done-btn">
+              Oui, c'est terminé
             </Button>
           </DialogFooter>
         </DialogContent>
