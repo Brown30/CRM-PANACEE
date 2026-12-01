@@ -13,13 +13,14 @@ import {
 } from '@/components/ui/select';
 import {
   ArrowLeft, LogOut, Plus, CheckCircle2, Clock, AlertTriangle, Users, Gauge,
-  CalendarClock, MessageCircleQuestion, ShieldCheck
+  CalendarClock, MessageCircleQuestion, ShieldCheck, ImageDown, ListTodo, CheckCheck
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { formatDateFr } from '@/lib/finance';
 import {
   computeProductivityScore, getProductivityTier, isTaskOverdue, TASK_STATUS_LABEL, relativeTimeFr
 } from '@/lib/tasks';
+import { downloadTaskReminderImage } from '@/lib/taskReminderImage';
 
 const EMPTY_FORM = { title: '', description: '', assigned_to: '', due_date: '', due_time: '' };
 // Not real people to assign work to — the institution's own placeholder
@@ -147,13 +148,83 @@ export default function TasksPage() {
     } catch (err) { toast.error(err.message || 'Erreur'); }
   };
 
+  // Shared card renderer — used for "my" pending tasks, "my" finished tasks,
+  // and (for managers) the team-wide pending list, with small per-context
+  // tweaks (whose name to show, whether the "Terminé" and "image" buttons
+  // make sense here).
+  const renderTaskCard = (t, { showAssignee = false, showDoneButton = false, showImageButton = false } = {}) => {
+    const overdue = isTaskOverdue(t);
+    const waitingApproval = t.status === 'completed_pending_approval';
+    const done = t.status === 'approved';
+    return (
+      <div
+        key={t.id}
+        className={`rounded-2xl p-4 shadow-sm border transition-all ${
+          done ? 'bg-emerald-50/60 border-emerald-100' : overdue ? 'bg-red-50 border-red-200' : waitingApproval ? 'bg-amber-50 border-amber-200' : 'bg-white border-slate-200/60'
+        }`}
+        data-testid={`task-row-${t.id}`}
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2 flex-wrap">
+              <p className={`font-semibold ${done ? 'text-emerald-800' : 'text-slate-800'}`} style={{ fontFamily: "'Outfit', sans-serif" }}>{t.title}</p>
+              {done && <CheckCheck className="w-4 h-4 text-emerald-600 shrink-0" />}
+            </div>
+            {showAssignee && <p className="text-xs text-indigo-600 font-medium mt-0.5">{t.assigned_to_name || userName(t.assigned_to)}</p>}
+            {t.description ? (
+              <p className="text-sm text-slate-500 mt-1">{t.description}</p>
+            ) : !done ? (
+              <p className="text-xs text-slate-400 mt-1 flex items-center gap-1 italic">
+                <MessageCircleQuestion className="w-3 h-3" /> Pas de description — contactez le responsable en cas de doute
+              </p>
+            ) : null}
+            {t.due_date && (
+              <p className={`text-xs mt-2 flex items-center gap-1 font-medium ${overdue ? 'text-red-600' : 'text-slate-500'}`}>
+                {overdue ? <AlertTriangle className="w-3.5 h-3.5" /> : <CalendarClock className="w-3.5 h-3.5" />}
+                Échéance : {formatDateFr(t.due_date)}{t.due_time && ` à ${t.due_time}`}
+              </p>
+            )}
+            <div className="flex items-center gap-2 mt-2 text-xs text-slate-400 flex-wrap">
+              <span className="px-2 py-0.5 rounded-full bg-slate-100">{TASK_STATUS_LABEL[t.status]}</span>
+              <span>Ajoutée {relativeTimeFr(t.created_at)}{t.created_by_name ? ` par ${t.created_by_name}` : ''}</span>
+              {done && t.approved_completed_at && <span>· Terminée {relativeTimeFr(t.approved_completed_at)}</span>}
+            </div>
+          </div>
+          <div className="flex flex-col gap-2 shrink-0">
+            {showDoneButton && t.status === 'pending' && (
+              <Button size="sm" className="h-9 text-xs rounded-xl bg-emerald-600 hover:bg-emerald-700" onClick={() => setConfirmingDone(t)} data-testid={`mark-done-btn-${t.id}`}>
+                <CheckCircle2 className="w-3.5 h-3.5 mr-1" /> Terminé
+              </Button>
+            )}
+            {showImageButton && (
+              <Button size="sm" variant="outline" className="h-9 text-xs rounded-xl" onClick={() => downloadTaskReminderImage(t)} data-testid={`task-image-btn-${t.id}`}>
+                <ImageDown className="w-3.5 h-3.5 mr-1" /> Image
+              </Button>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
   if (loading) return (
     <div className="min-h-screen flex items-center justify-center bg-slate-50">
       <div className="w-8 h-8 border-3 border-indigo-500 border-t-transparent rounded-full animate-spin" />
     </div>
   );
 
-  const openTasks = myTasks.filter(t => t.status !== 'approved' && t.status !== 'rejected');
+  // Separate, clearly-labeled places for pending vs. finished — a task
+  // approved (or rejected) moves itself out of "En attente" automatically,
+  // nothing to reconcile by hand.
+  const myPending = myTasks.filter(t => t.status === 'pending' || t.status === 'completed_pending_approval');
+  const myDone = myTasks.filter(t => t.status === 'approved');
+  const myRejected = myTasks.filter(t => t.status === 'rejected');
+
+  // Everyone else's still-open work, for the coordinator/admins to nudge —
+  // the ones already awaiting approval are handled in that section above.
+  const teamPending = canManageTasks
+    ? tasks.filter(t => t.status === 'pending' && t.assigned_to !== user.id)
+    : [];
 
   return (
     <div className="min-h-screen bg-slate-50" data-testid="tasks-page">
@@ -224,55 +295,42 @@ export default function TasksPage() {
           </div>
         )}
 
-        <div className="space-y-2.5" data-testid="my-tasks-list">
-          <h3 className="font-semibold text-slate-800 text-sm px-1" style={{ fontFamily: "'Outfit', sans-serif" }}>Mes tâches</h3>
-          {openTasks.map(t => {
-            const overdue = isTaskOverdue(t);
-            const waitingApproval = t.status === 'completed_pending_approval';
-            return (
-              <div
-                key={t.id}
-                className={`rounded-2xl p-4 shadow-sm border transition-all ${
-                  overdue ? 'bg-red-50 border-red-200' : waitingApproval ? 'bg-amber-50 border-amber-200' : 'bg-white border-slate-200/60'
-                }`}
-                data-testid={`task-row-${t.id}`}
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0 flex-1">
-                    <p className="font-semibold text-slate-800" style={{ fontFamily: "'Outfit', sans-serif" }}>{t.title}</p>
-                    {t.description ? (
-                      <p className="text-sm text-slate-500 mt-1">{t.description}</p>
-                    ) : (
-                      <p className="text-xs text-slate-400 mt-1 flex items-center gap-1 italic">
-                        <MessageCircleQuestion className="w-3 h-3" /> Pas de description — contactez le responsable en cas de doute
-                      </p>
-                    )}
-                    {t.due_date && (
-                      <p className={`text-xs mt-2 flex items-center gap-1 font-medium ${overdue ? 'text-red-600' : 'text-slate-500'}`}>
-                        {overdue ? <AlertTriangle className="w-3.5 h-3.5" /> : <CalendarClock className="w-3.5 h-3.5" />}
-                        Échéance : {formatDateFr(t.due_date)}{t.due_time && ` à ${t.due_time}`}
-                      </p>
-                    )}
-                    <div className="flex items-center gap-2 mt-2 text-xs text-slate-400 flex-wrap">
-                      <span className="px-2 py-0.5 rounded-full bg-slate-100">{TASK_STATUS_LABEL[t.status]}</span>
-                      <span>Ajoutée {relativeTimeFr(t.created_at)}{t.created_by_name ? ` par ${t.created_by_name}` : ''}</span>
-                    </div>
-                  </div>
-                  {t.status === 'pending' && (
-                    <Button size="sm" className="h-9 text-xs shrink-0 rounded-xl bg-emerald-600 hover:bg-emerald-700" onClick={() => setConfirmingDone(t)} data-testid={`mark-done-btn-${t.id}`}>
-                      <CheckCircle2 className="w-3.5 h-3.5 mr-1" /> Terminé
-                    </Button>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-          {openTasks.length === 0 && (
+        <div className="space-y-2.5" data-testid="my-tasks-pending">
+          <h3 className="font-semibold text-slate-800 text-sm px-1 flex items-center gap-1.5" style={{ fontFamily: "'Outfit', sans-serif" }}>
+            <ListTodo className="w-4 h-4 text-indigo-500" /> Mes tâches en attente
+          </h3>
+          {myPending.map(t => renderTaskCard(t, { showDoneButton: true }))}
+          {myPending.length === 0 && (
             <div className="bg-white rounded-2xl border border-slate-200/60 shadow-sm p-8 text-center">
-              <p className="text-sm text-slate-400">Aucune tâche en cours</p>
+              <p className="text-sm text-slate-400">Aucune tâche en attente</p>
             </div>
           )}
         </div>
+
+        {canManageTasks && teamPending.length > 0 && (
+          <div className="space-y-2.5" data-testid="team-tasks-pending">
+            <h3 className="font-semibold text-slate-800 text-sm px-1 flex items-center gap-1.5" style={{ fontFamily: "'Outfit', sans-serif" }}>
+              <Users className="w-4 h-4 text-indigo-500" /> Tâches de l'équipe en attente
+            </h3>
+            {teamPending.map(t => renderTaskCard(t, { showAssignee: true, showImageButton: true }))}
+          </div>
+        )}
+
+        {myDone.length > 0 && (
+          <div className="space-y-2.5" data-testid="my-tasks-done">
+            <h3 className="font-semibold text-slate-800 text-sm px-1 flex items-center gap-1.5" style={{ fontFamily: "'Outfit', sans-serif" }}>
+              <CheckCheck className="w-4 h-4 text-emerald-500" /> Tâches terminées
+            </h3>
+            {myDone.map(t => renderTaskCard(t))}
+          </div>
+        )}
+
+        {myRejected.length > 0 && (
+          <div className="space-y-2.5" data-testid="my-tasks-rejected">
+            <h3 className="font-semibold text-slate-400 text-sm px-1">Tâches annulées</h3>
+            {myRejected.map(t => renderTaskCard(t))}
+          </div>
+        )}
 
         {canManageTasks && scoreByUser.length > 0 && (
           <div className="bg-white rounded-2xl border border-slate-200/60 shadow-sm p-4 space-y-1.5" data-testid="tasks-score-overview">
