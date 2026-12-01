@@ -1,15 +1,26 @@
 import { formatDateFr } from '@/lib/finance';
 import { slugifyFileName } from '@/lib/certificate';
 
-// A single-task reminder card, meant to be sent by WhatsApp/SMS to someone
-// who hasn't gone into the app yet — so the reminder already carries the
-// task itself, not just "go check the app".
-export function downloadTaskReminderImage(task) {
-  const width = 700;
+// One image listing every one of this person's pending tasks — meant to be
+// sent by WhatsApp/SMS to someone who hasn't gone into the app yet, so the
+// reminder already carries their whole to-do list, not just "go check the
+// app" (and not one image per task, which would just spam them).
+export function downloadTaskListReminderImage(personName, tasks) {
+  const width = 720;
   const padding = 32;
-  let height = 230;
-  if (task.description) height += 50;
-  if (task.due_date) height += 36;
+  const headerHeight = 112;
+  const footerHeight = 64;
+
+  const truncate = (ctx, text, maxWidth) => {
+    let t = text || '';
+    while (t.length > 0 && ctx.measureText(t).width > maxWidth) t = t.slice(0, -1);
+    return t.length < (text || '').length ? `${t}…` : t;
+  };
+
+  // Each row's height just depends on whether it has a due date to show.
+  const rows = tasks.map(t => ({ task: t, height: t.due_date ? 76 : 56 }));
+  const listHeight = rows.reduce((s, r) => s + r.height, 0) || 56;
+  const height = headerHeight + listHeight + footerHeight + padding;
 
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -24,74 +35,38 @@ export function downloadTaskReminderImage(task) {
   grad.addColorStop(0, '#4f46e5');
   grad.addColorStop(1, '#7c3aed');
   ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, width, 64);
+  ctx.fillRect(0, 0, width, headerHeight);
+  ctx.textAlign = 'left';
   ctx.fillStyle = '#ffffff';
   ctx.font = 'bold 20px sans-serif';
-  ctx.textAlign = 'left';
-  ctx.fillText('Panacée Éducation — Nouvelle tâche', padding, 40);
-
-  let y = 104;
-  ctx.fillStyle = '#64748b';
-  ctx.font = '13px sans-serif';
-  ctx.fillText('Assignée à', padding, y);
-  y += 26;
-  ctx.fillStyle = '#0f172a';
+  ctx.fillText('Panacée Éducation — Tâches en attente', padding, 42);
   ctx.font = 'bold 24px sans-serif';
-  ctx.fillText(task.assigned_to_name || '', padding, y);
-  y += 38;
+  ctx.fillText(personName || '', padding, 76);
+  ctx.font = '13px sans-serif';
+  ctx.fillStyle = '#e0e7ff';
+  ctx.fillText(`${tasks.length} tâche${tasks.length > 1 ? 's' : ''} en attente`, padding, 98);
 
-  // Card around the task itself
-  const cardTop = y - 24;
-  let cardHeight = 70;
-  if (task.description) cardHeight += 50;
-  if (task.due_date) cardHeight += 36;
-  ctx.fillStyle = '#eef2ff';
-  ctx.strokeStyle = '#c7d2fe';
-  ctx.lineWidth = 1.5;
-  const r = 12;
-  ctx.beginPath();
-  ctx.moveTo(padding - 16 + r, cardTop);
-  ctx.arcTo(width - padding + 16, cardTop, width - padding + 16, cardTop + cardHeight, r);
-  ctx.arcTo(width - padding + 16, cardTop + cardHeight, padding - 16, cardTop + cardHeight, r);
-  ctx.arcTo(padding - 16, cardTop + cardHeight, padding - 16, cardTop, r);
-  ctx.arcTo(padding - 16, cardTop, width - padding + 16, cardTop, r);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-
-  y += 6;
-  ctx.fillStyle = '#312e81';
-  ctx.font = 'bold 19px sans-serif';
-  ctx.fillText(task.title, padding, y);
-  y += 30;
-
-  if (task.due_date) {
-    ctx.fillStyle = '#4338ca';
-    ctx.font = '14px sans-serif';
-    ctx.fillText(`Échéance : ${formatDateFr(task.due_date)}${task.due_time ? ` à ${task.due_time}` : ''}`, padding, y);
-    y += 30;
-  }
-
-  if (task.description) {
-    ctx.fillStyle = '#475569';
-    ctx.font = '13px sans-serif';
-    const maxWidth = width - padding * 2;
-    const words = task.description.split(' ');
-    let line = '';
-    const lines = [];
-    words.forEach(w => {
-      const test = line ? `${line} ${w}` : w;
-      if (ctx.measureText(test).width > maxWidth && line) { lines.push(line); line = w; }
-      else line = test;
-    });
-    if (line) lines.push(line);
-    lines.slice(0, 2).forEach(l => { ctx.fillText(l, padding, y); y += 20; });
-  }
+  let y = headerHeight + 8;
+  rows.forEach(({ task, height: rowH }, i) => {
+    if (i % 2 === 1) {
+      ctx.fillStyle = '#eef2ff';
+      ctx.fillRect(padding - 12, y - 4, width - (padding - 12) * 2, rowH - 10);
+    }
+    ctx.fillStyle = '#312e81';
+    ctx.font = 'bold 16px sans-serif';
+    ctx.fillText(truncate(ctx, task.title, width - padding * 2), padding, y + 18);
+    if (task.due_date) {
+      ctx.fillStyle = '#4338ca';
+      ctx.font = '13px sans-serif';
+      ctx.fillText(`Échéance : ${formatDateFr(task.due_date)}${task.due_time ? ` à ${task.due_time}` : ''}`, padding, y + 40);
+    }
+    y += rowH;
+  });
 
   // Reminder footer
-  const footerY = height - 38;
+  const footerY = height - footerHeight / 2 - 8;
   ctx.fillStyle = '#fef3c7';
-  ctx.fillRect(0, footerY - 24, width, 62);
+  ctx.fillRect(0, height - footerHeight, width, footerHeight);
   ctx.fillStyle = '#92400e';
   ctx.font = 'bold 13px sans-serif';
   ctx.textAlign = 'center';
@@ -106,7 +81,7 @@ export function downloadTaskReminderImage(task) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `Tache_${slugifyFileName(task.assigned_to_name || 'rappel')}.png`;
+    a.download = `Taches_${slugifyFileName(personName || 'rappel')}.png`;
     a.click();
     URL.revokeObjectURL(url);
   });

@@ -5,15 +5,19 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
+import { Checkbox } from '@/components/ui/checkbox';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter
 } from '@/components/ui/dialog';
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue
 } from '@/components/ui/select';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { ScrollArea } from '@/components/ui/scroll-area';
 import {
   ArrowLeft, LogOut, Plus, CheckCircle2, Clock, AlertTriangle, Users, Gauge,
-  CalendarClock, MessageCircleQuestion, ShieldCheck, ImageDown, ListTodo, CheckCheck, BarChart3
+  CalendarClock, MessageCircleQuestion, ShieldCheck, ImageDown, ListTodo, CheckCheck, BarChart3,
+  ChevronDown
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { formatDateFr } from '@/lib/finance';
@@ -21,7 +25,7 @@ import {
   computeProductivityScore, getProductivityTier, isTaskOverdue, TASK_STATUS_LABEL, relativeTimeFr,
   computeWeeklyReport
 } from '@/lib/tasks';
-import { downloadTaskReminderImage } from '@/lib/taskReminderImage';
+import { downloadTaskListReminderImage } from '@/lib/taskReminderImage';
 
 const EMPTY_FORM = { title: '', description: '', assigned_to: '', due_date: '', due_time: '' };
 // Not real people to assign work to — the institution's own placeholder
@@ -189,9 +193,8 @@ export default function TasksPage() {
 
   // Shared card renderer — used for "my" pending tasks, "my" finished tasks,
   // and (for managers) the team-wide pending list, with small per-context
-  // tweaks (whose name to show, whether the "Terminé" and "image" buttons
-  // make sense here).
-  const renderTaskCard = (t, { showAssignee = false, showDoneButton = false, showImageButton = false } = {}) => {
+  // tweaks (whose name to show, whether the "Terminé" button makes sense).
+  const renderTaskCard = (t, { showAssignee = false, showDoneButton = false } = {}) => {
     const overdue = isTaskOverdue(t);
     const waitingApproval = t.status === 'completed_pending_approval';
     const done = t.status === 'approved';
@@ -245,11 +248,6 @@ export default function TasksPage() {
                 <CheckCircle2 className="w-3.5 h-3.5 mr-1" /> Terminé
               </Button>
             )}
-            {showImageButton && (
-              <Button size="sm" variant="outline" className="h-9 text-xs rounded-xl" onClick={() => downloadTaskReminderImage(t)} data-testid={`task-image-btn-${t.id}`}>
-                <ImageDown className="w-3.5 h-3.5 mr-1" /> Image
-              </Button>
-            )}
           </div>
         </div>
       </div>
@@ -278,6 +276,18 @@ export default function TasksPage() {
   const visibleRejected = visibleTasks.filter(t => t.status === 'rejected');
 
   const weeklyReport = computeWeeklyReport(visibleTasks);
+
+  // One group per person, each with its own "download the whole list as one
+  // image" button — not one image per task, which would just spam whoever
+  // receives it.
+  const pendingGroups = canManageTasks
+    ? Object.values(visiblePending.reduce((acc, t) => {
+        const key = t.assigned_to;
+        if (!acc[key]) acc[key] = { id: key, name: t.assigned_to_name || userName(key), tasks: [] };
+        acc[key].tasks.push(t);
+        return acc;
+      }, {})).sort((a, b) => a.name.localeCompare(b.name))
+    : null;
 
   return (
     <div className="min-h-screen bg-slate-50" data-testid="tasks-page">
@@ -349,31 +359,55 @@ export default function TasksPage() {
         )}
 
         {canManageTasks && users.length > 1 && (
-          <div className="bg-white rounded-2xl border border-slate-200/60 shadow-sm p-3" data-testid="tasks-people-filter">
-            <p className="text-xs font-semibold text-slate-500 px-1 mb-2">Filtrer par personne</p>
-            <div className="flex flex-wrap gap-1.5">
+          <Popover>
+            <PopoverTrigger asChild>
               <button
-                onClick={() => setSelectedIds(new Set(users.map(u => u.id)))}
-                className={`text-xs px-3 py-1.5 rounded-full font-medium border ${
-                  selectedIds?.size === users.length ? 'bg-indigo-600 border-indigo-600 text-white' : 'bg-white border-slate-200 text-slate-500 hover:border-indigo-300'
-                }`}
+                className="w-full bg-white border border-slate-200/60 shadow-sm rounded-2xl p-3.5 flex items-center justify-between hover:border-indigo-200 transition-colors"
+                data-testid="tasks-people-filter-trigger"
               >
-                Tous
+                <span className="flex items-center gap-2 text-sm font-medium text-slate-700">
+                  <Users className="w-4 h-4 text-indigo-500" /> Filtrer par personne
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="text-xs font-semibold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full">
+                    {selectedIds?.size === users.length ? 'Tous' : `${selectedIds?.size || 0}/${users.length}`}
+                  </span>
+                  <ChevronDown className="w-4 h-4 text-slate-400" />
+                </span>
               </button>
-              {users.map(u => (
+            </PopoverTrigger>
+            <PopoverContent className="w-80 p-0 rounded-2xl overflow-hidden" align="start" data-testid="tasks-people-filter-popover">
+              <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100">
+                <p className="text-xs font-semibold text-slate-500">{selectedIds?.size || 0} sur {users.length} sélectionné(s)</p>
                 <button
-                  key={u.id}
-                  onClick={() => togglePerson(u.id)}
-                  data-testid={`tasks-filter-${u.id}`}
-                  className={`text-xs px-3 py-1.5 rounded-full font-medium border ${
-                    selectedIds?.has(u.id) ? 'bg-indigo-50 border-indigo-200 text-indigo-700' : 'bg-white border-slate-200 text-slate-400'
-                  }`}
+                  onClick={() => setSelectedIds(selectedIds?.size === users.length ? new Set() : new Set(users.map(u => u.id)))}
+                  className="text-xs font-semibold text-indigo-600 hover:text-indigo-800"
                 >
-                  {u.name}
+                  {selectedIds?.size === users.length ? 'Tout désélectionner' : 'Tout sélectionner'}
                 </button>
-              ))}
-            </div>
-          </div>
+              </div>
+              <ScrollArea className="max-h-72">
+                <div className="p-1.5">
+                  {users.map(u => {
+                    const checked = !!selectedIds?.has(u.id);
+                    const color = tagColorByUserId[u.id] || TAG_PALETTE[TAG_PALETTE.length - 1];
+                    return (
+                      <button
+                        key={u.id}
+                        onClick={() => togglePerson(u.id)}
+                        data-testid={`tasks-filter-${u.id}`}
+                        className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-left transition-colors ${checked ? 'bg-indigo-50/70' : 'hover:bg-slate-50'}`}
+                      >
+                        <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: color.text }} />
+                        <span className={`flex-1 text-sm ${checked ? 'text-slate-800 font-medium' : 'text-slate-500'}`}>{u.name}</span>
+                        <Checkbox checked={checked} onCheckedChange={() => togglePerson(u.id)} />
+                      </button>
+                    );
+                  })}
+                </div>
+              </ScrollArea>
+            </PopoverContent>
+          </Popover>
         )}
 
         <div className="bg-white rounded-2xl border border-slate-200/60 shadow-sm p-4" data-testid="weekly-report">
@@ -405,11 +439,33 @@ export default function TasksPage() {
             <ListTodo className="w-4 h-4 text-indigo-500" /> {canManageTasks ? 'Tâches en attente' : 'Mes tâches en attente'}
             <span className="text-xs font-semibold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full">{visiblePending.length}</span>
           </h3>
-          {visiblePending.map(t => renderTaskCard(t, {
-            showAssignee: canManageTasks,
-            showDoneButton: t.assigned_to === user.id,
-            showImageButton: canManageTasks,
-          }))}
+          {canManageTasks ? (
+            pendingGroups.map(g => (
+              <div key={g.id} className="space-y-2" data-testid={`pending-group-${g.id}`}>
+                <div className="flex items-center justify-between px-1">
+                  <span
+                    className="inline-block text-xs font-semibold px-2.5 py-1 rounded-full"
+                    style={{
+                      backgroundColor: (tagColorByUserId[g.id] || TAG_PALETTE[TAG_PALETTE.length - 1]).bg,
+                      color: (tagColorByUserId[g.id] || TAG_PALETTE[TAG_PALETTE.length - 1]).text,
+                    }}
+                  >
+                    {g.name} · {g.tasks.length}
+                  </span>
+                  <Button
+                    size="sm" variant="outline" className="h-8 text-xs rounded-lg"
+                    onClick={() => downloadTaskListReminderImage(g.name, g.tasks)}
+                    data-testid={`group-image-btn-${g.id}`}
+                  >
+                    <ImageDown className="w-3.5 h-3.5 mr-1" /> Image
+                  </Button>
+                </div>
+                {g.tasks.map(t => renderTaskCard(t, { showDoneButton: t.assigned_to === user.id }))}
+              </div>
+            ))
+          ) : (
+            visiblePending.map(t => renderTaskCard(t, { showDoneButton: true }))
+          )}
           {visiblePending.length === 0 && (
             <div className="bg-white rounded-2xl border border-slate-200/60 shadow-sm p-8 text-center">
               <p className="text-sm text-slate-400">Aucune tâche en attente</p>
