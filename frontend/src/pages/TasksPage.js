@@ -25,7 +25,8 @@ import {
   computeProductivityScore, getProductivityTier, isTaskOverdue, TASK_STATUS_LABEL, relativeTimeFr,
   computeWeeklyReport
 } from '@/lib/tasks';
-import { downloadTaskListReminderImage } from '@/lib/taskReminderImage';
+import { buildTaskListReminderImage } from '@/lib/taskReminderImage';
+import { downloadDataUrl } from '@/lib/paymentsTableExport';
 
 const EMPTY_FORM = { title: '', description: '', assigned_to: '', due_date: '', due_time: '' };
 // Not real people to assign work to — the institution's own placeholder
@@ -77,6 +78,9 @@ export default function TasksPage() {
   // deselecting people — null means "not initialized yet" (before the
   // people list has loaded), distinct from an empty Set (nobody selected).
   const [selectedIds, setSelectedIds] = useState(null);
+  // { dataUrl, filename } of a generated reminder image awaiting the
+  // manager's go-ahead — building it never saves anything by itself.
+  const [imagePreview, setImagePreview] = useState(null);
 
   const fetchData = useCallback(async () => {
     setLoading(true);
@@ -501,7 +505,7 @@ export default function TasksPage() {
                   </span>
                   <Button
                     size="sm" variant="outline" className="h-8 text-xs rounded-lg"
-                    onClick={() => downloadTaskListReminderImage(g.name, g.tasks)}
+                    onClick={() => setImagePreview(buildTaskListReminderImage(g.name, g.tasks))}
                     data-testid={`group-image-btn-${g.id}`}
                   >
                     <ImageDown className="w-3.5 h-3.5 mr-1" /> Image
@@ -635,6 +639,29 @@ export default function TasksPage() {
             <Button variant="outline" className="flex-1 rounded-xl" onClick={() => setConfirmingDone(null)}>Annuler</Button>
             <Button className="flex-1 rounded-xl bg-emerald-600 hover:bg-emerald-700" onClick={handleConfirmDone} data-testid="confirm-done-btn">
               Oui, c'est terminé
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Prévisualisation de l'image avant de la télécharger */}
+      <Dialog open={!!imagePreview} onOpenChange={(open) => !open && setImagePreview(null)}>
+        <DialogContent className="max-w-md rounded-2xl">
+          <DialogHeader>
+            <DialogTitle style={{ fontFamily: "'Outfit', sans-serif" }}>Aperçu de l'image</DialogTitle>
+            <DialogDescription>Vérifiez avant de télécharger — rien n'est encore enregistré.</DialogDescription>
+          </DialogHeader>
+          {imagePreview && (
+            <img src={imagePreview.dataUrl} alt="Aperçu du rappel de tâches" className="w-full rounded-xl border border-slate-200/60" />
+          )}
+          <DialogFooter className="flex gap-2 sm:gap-2">
+            <Button variant="outline" className="flex-1 rounded-xl" onClick={() => setImagePreview(null)}>Annuler</Button>
+            <Button
+              className="flex-1 rounded-xl bg-indigo-600 hover:bg-indigo-700"
+              onClick={() => { downloadDataUrl(imagePreview.dataUrl, imagePreview.filename); setImagePreview(null); }}
+              data-testid="confirm-image-download-btn"
+            >
+              <ImageDown className="w-4 h-4 mr-1.5" /> Télécharger
             </Button>
           </DialogFooter>
         </DialogContent>
