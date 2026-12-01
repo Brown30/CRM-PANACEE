@@ -5,7 +5,10 @@ import { slugifyFileName } from '@/lib/certificate';
 // sent by WhatsApp/SMS to someone who hasn't gone into the app yet, so the
 // reminder already carries their whole to-do list, not just "go check the
 // app" (and not one image per task, which would just spam them).
-export function downloadTaskListReminderImage(personName, tasks) {
+// Returns { dataUrl, filename } so the caller can preview it before the
+// manager decides to actually download it — building it never saves
+// anything on its own.
+export function buildTaskListReminderImage(personName, tasks) {
   const width = 720;
   const padding = 32;
   const headerHeight = 112;
@@ -76,13 +79,8 @@ export function downloadTaskListReminderImage(personName, tasks) {
   );
   ctx.textAlign = 'left';
 
-  canvas.toBlob(blob => {
-    if (!blob) return;
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `Taches_${slugifyFileName(personName || 'rappel')}.png`;
-    a.click();
-    URL.revokeObjectURL(url);
-  });
+  return {
+    dataUrl: canvas.toDataURL('image/png'),
+    filename: `Taches_${slugifyFileName(personName || 'rappel')}.png`,
+  };
 }
