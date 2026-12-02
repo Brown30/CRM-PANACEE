@@ -129,12 +129,39 @@ export function AuthProvider({ children }) {
     } catch { /* ignore — worst case the badge reappears next time */ }
   }, [user, axiosInstance]);
 
+  // Same idea as newTasksCount, for documents shared with this person — a
+  // red badge visible from any module, cleared once they actually open
+  // Documents.
+  const [newDocumentSharesCount, setNewDocumentSharesCount] = useState(0);
+
+  const refreshNewDocumentSharesCount = useCallback(async () => {
+    if (!user) { setNewDocumentSharesCount(0); return; }
+    try {
+      const { data } = await axiosInstance.get('/document-shares', { params: { shared_with: user.id } });
+      setNewDocumentSharesCount((data.shares || []).filter(s => !s.seen_at).length);
+    } catch { /* the badge is best-effort, never worth surfacing an error for */ }
+  }, [user, axiosInstance]);
+
+  useEffect(() => { refreshNewDocumentSharesCount(); }, [refreshNewDocumentSharesCount]);
+
+  // Called once the person actually opens Documents — clears the badge
+  // immediately; each share row carries its own seen_at, so no extra column
+  // on `users` is needed for this one.
+  const markDocumentSharesSeen = useCallback(async () => {
+    if (!user) return;
+    try {
+      await axiosInstance.post('/document-shares/mark-seen', { user_id: user.id });
+      setNewDocumentSharesCount(0);
+    } catch { /* ignore — worst case the badge reappears next time */ }
+  }, [user, axiosInstance]);
+
   return (
     <AuthContext.Provider value={{
       user, token, loading, login, logout,
       selectedMarathon, selectMarathon, setHasUnsavedChanges,
       api: axiosInstance, isAdmin, isAdminPrincipal, isPedagogia, isProfesseur, isDirecteurPedagogique, canManageAttendance, canManagePayments, canAccessFinance, canAccessPedagogie, canManagePresence, canViewCommercial, canManageTasks,
-      newTasksCount, refreshNewTasksCount, markTasksSeen
+      newTasksCount, refreshNewTasksCount, markTasksSeen,
+      newDocumentSharesCount, refreshNewDocumentSharesCount, markDocumentSharesSeen
     }}>
       {children}
     </AuthContext.Provider>

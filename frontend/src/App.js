@@ -42,6 +42,7 @@ import ProfesseurFinanceCoursesPage from "@/pages/ProfesseurFinanceCoursesPage";
 import ProfesseurFinanceCourseDetailPage from "@/pages/ProfesseurFinanceCourseDetailPage";
 import VendeurHomePage from "@/pages/VendeurHomePage";
 import TasksPage from "@/pages/TasksPage";
+import DocumentsPage from "@/pages/DocumentsPage";
 import AppLayout from "@/components/AppLayout";
 import FinanceLayout from "@/components/FinanceLayout";
 import PedagogieLayout from "@/components/PedagogieLayout";
@@ -199,6 +200,9 @@ function App() {
           } />
           <Route path="/taches" element={
             <AuthRequiredRoute><TasksPage /></AuthRequiredRoute>
+          } />
+          <Route path="/documents" element={
+            <AuthRequiredRoute><DocumentsPage /></AuthRequiredRoute>
           } />
           <Route path="/paiement-commission" element={
             <VendeurRoute><VendeurCommissionLayout /></VendeurRoute>
