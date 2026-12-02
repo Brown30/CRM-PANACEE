@@ -62,7 +62,13 @@ export default function DocumentsPage() {
       ]);
       setDocuments(docsRes.data.documents || []);
       setShares(sharesRes.data.shares || []);
-      setUsers((usersRes.data.users || []).filter(u => u.active !== false && u.id !== user.id));
+      // Documents is manager-only, so there's no point offering someone
+      // without access as a share recipient — they'd get a badge with
+      // nowhere to click through to.
+      setUsers((usersRes.data.users || []).filter(u =>
+        u.active !== false && u.id !== user.id &&
+        (u.role === 'admin_principal' || u.role === 'admin_secondary' || u.can_manage_tasks)
+      ));
     } catch (err) { toast.error(err.message || 'Erreur de chargement'); }
     setLoading(false);
   }, [api, user]);
@@ -213,8 +219,8 @@ export default function DocumentsPage() {
     <div className="min-h-screen bg-slate-50" data-testid="documents-page">
       <header className="sticky top-0 z-30 bg-gradient-to-r from-sky-600 to-cyan-600 shadow-sm">
         <div className="max-w-2xl mx-auto px-4 md:px-6 py-4 flex items-center justify-between">
-          <button onClick={() => navigate('/choose-module')} className="flex items-center gap-1 text-sm text-sky-100 hover:text-white transition-colors">
-            <ArrowLeft className="w-4 h-4" /> Modules
+          <button onClick={() => navigate('/taches')} className="flex items-center gap-1 text-sm text-sky-100 hover:text-white transition-colors">
+            <ArrowLeft className="w-4 h-4" /> Productivité
           </button>
           <h1 className="font-bold text-white flex items-center gap-1.5 text-base" style={{ fontFamily: "'Outfit', sans-serif" }}>
             <FolderOpen className="w-4 h-4" /> Documents

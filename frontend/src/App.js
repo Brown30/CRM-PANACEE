@@ -143,6 +143,17 @@ function AuthRequiredRoute({ children }) {
   return children;
 }
 
+// Documents (contrats, flyers...) is reachable only from inside
+// Productivité, and only for whoever can manage tasks there — anyone else
+// hitting the URL directly is sent back to Productivité instead.
+function ManagerRoute({ children }) {
+  const { user, loading, canManageTasks } = useAuth();
+  if (loading) return null;
+  if (!user) return <Navigate to="/login" />;
+  if (!canManageTasks) return <Navigate to="/taches" />;
+  return children;
+}
+
 function VendeurRoute({ children }) {
   const { user, loading } = useAuth();
   if (loading) return null;
@@ -202,7 +213,7 @@ function App() {
             <AuthRequiredRoute><TasksPage /></AuthRequiredRoute>
           } />
           <Route path="/documents" element={
-            <AuthRequiredRoute><DocumentsPage /></AuthRequiredRoute>
+            <ManagerRoute><DocumentsPage /></ManagerRoute>
           } />
           <Route path="/paiement-commission" element={
             <VendeurRoute><VendeurCommissionLayout /></VendeurRoute>
