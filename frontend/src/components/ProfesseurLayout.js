@@ -2,16 +2,19 @@ import { Outlet, useNavigate, NavLink } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import { GraduationCap, LogOut, ClipboardList, Wallet, LayoutDashboard, Users, Trophy, RefreshCw, Banknote } from 'lucide-react';
+import TaskNotificationBadge from '@/components/TaskNotificationBadge';
 
 // Reused by every top-level module (Finance, Pédagogie, AppLayout) so nobody
 // ever has to log out just to reach another module (e.g. Productivité) —
 // this one was missing here, which is exactly the dead end that got
-// reported.
+// reported. Carries the new-tasks badge too, since this is the one button
+// every module has in common as a way back to Productivité.
 function ChangeModuleButton() {
   const navigate = useNavigate();
   return (
-    <Button variant="outline" size="sm" className="h-9 text-xs rounded-lg flex items-center gap-1.5" onClick={() => navigate('/choose-module')} data-testid="professeur-switch-module">
+    <Button variant="outline" size="sm" className="relative h-9 text-xs rounded-lg flex items-center gap-1.5" onClick={() => navigate('/choose-module')} data-testid="professeur-switch-module">
       <LayoutDashboard className="w-3.5 h-3.5" /> Changer de module
+      <TaskNotificationBadge />
     </Button>
   );
 }
