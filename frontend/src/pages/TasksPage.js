@@ -17,7 +17,7 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import {
   ArrowLeft, LogOut, Plus, CheckCircle2, Clock, AlertTriangle, Users, Gauge,
   CalendarClock, MessageCircleQuestion, ShieldCheck, ImageDown, ListTodo, CheckCheck, BarChart3,
-  ChevronDown, Pencil, Trash2, Paperclip, X, Upload, FolderOpen
+  ChevronDown, Pencil, Trash2, Paperclip, X, Upload, FolderOpen, Eye, EyeOff
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { formatDateFr } from '@/lib/finance';
@@ -268,6 +268,17 @@ export default function TasksPage() {
     } catch (err) { toast.error(err.message || 'Erreur'); }
   };
 
+  // Opening the instruction is the "read" event itself — recorded once,
+  // optimistically, with no full reload (just this one card flips open).
+  const handleRevealInstruction = async (task) => {
+    if (task.read_at) return;
+    const now = new Date().toISOString();
+    setTasks(prev => prev.map(t => (t.id === task.id ? { ...t, read_at: now } : t)));
+    try {
+      await api.put(`/tasks/${task.id}`, { read_at: now });
+    } catch (err) { toast.error(err.message || 'Erreur'); }
+  };
+
   const openApproval = (task) => {
     setApproving(task);
     const d = task.self_completed_at ? new Date(task.self_completed_at) : new Date();
@@ -305,6 +316,12 @@ export default function TasksPage() {
     const overdue = isTaskOverdue(t);
     const waitingApproval = t.status === 'completed_pending_approval';
     const done = t.status === 'approved';
+    // The assignee only sees the full instruction after deliberately opening
+    // it — that moment is what "read" means here, and it's the only thing
+    // persisted (read_at). A manager looking at someone else's task always
+    // sees the full text; they wrote it, there's nothing to reveal.
+    const isMine = t.assigned_to === user.id;
+    const revealed = !isMine || !!t.read_at;
     return (
       <div
         key={t.id}
@@ -331,7 +348,17 @@ export default function TasksPage() {
               </span>
             )}
             {t.description ? (
-              <p className="text-sm text-slate-500 mt-1">{t.description}</p>
+              revealed ? (
+                <p className="text-sm text-slate-500 mt-1">{t.description}</p>
+              ) : (
+                <button
+                  onClick={() => handleRevealInstruction(t)}
+                  className="mt-1.5 inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-600 bg-indigo-50 px-2.5 py-1.5 rounded-lg hover:bg-indigo-100"
+                  data-testid={`reveal-instruction-btn-${t.id}`}
+                >
+                  <Eye className="w-3.5 h-3.5" /> Voir toute l'instruction
+                </button>
+              )
             ) : !done ? (
               <p className="text-xs text-slate-400 mt-1 flex items-center gap-1 italic">
                 <MessageCircleQuestion className="w-3 h-3" /> Pas de description — contactez le responsable en cas de doute
@@ -361,6 +388,13 @@ export default function TasksPage() {
               <span className="px-2 py-0.5 rounded-full bg-slate-100">{TASK_STATUS_LABEL[t.status]}</span>
               <span>Ajoutée {relativeTimeFr(t.created_at)}{t.created_by_name ? ` par ${t.created_by_name}` : ''}</span>
               {done && t.approved_completed_at && <span>· Terminée {relativeTimeFr(t.approved_completed_at)}</span>}
+              {!isMine && t.description && (
+                t.read_at ? (
+                  <span className="flex items-center gap-1 text-emerald-600 font-medium"><Eye className="w-3 h-3" /> Lu {relativeTimeFr(t.read_at)}</span>
+                ) : (
+                  <span className="flex items-center gap-1 text-amber-600 font-medium"><EyeOff className="w-3 h-3" /> Pas encore lu</span>
+                )
+              )}
             </div>
           </div>
           <div className="flex flex-col items-end gap-2 shrink-0">
