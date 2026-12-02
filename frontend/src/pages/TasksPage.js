@@ -1,5 +1,5 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -17,7 +17,7 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import {
   ArrowLeft, LogOut, Plus, CheckCircle2, Clock, AlertTriangle, Users, Gauge,
   CalendarClock, MessageCircleQuestion, ShieldCheck, ImageDown, ListTodo, CheckCheck, BarChart3,
-  ChevronDown, Pencil, Trash2, Paperclip, X, Upload, FolderOpen, Eye, EyeOff
+  ChevronDown, Pencil, Trash2, Paperclip, X, Upload, FolderOpen, Eye, EyeOff, Link2
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { formatDateFr } from '@/lib/finance';
@@ -57,6 +57,7 @@ const TAG_PALETTE = [
 
 export default function TasksPage() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { api, user, logout, canManageTasks, markTasksSeen } = useAuth();
   const [tasks, setTasks] = useState([]);
   const [users, setUsers] = useState([]);
@@ -81,6 +82,11 @@ export default function TasksPage() {
   // deselecting people — null means "not initialized yet" (before the
   // people list has loaded), distinct from an empty Set (nobody selected).
   const [selectedIds, setSelectedIds] = useState(null);
+  // A link copied to a task (?task=<id>) scrolls to and briefly highlights
+  // that card once the list has loaded — tried only once per page load, so
+  // later refetches (editing, approving...) never re-trigger the scroll.
+  const [highlightedTaskId, setHighlightedTaskId] = useState(null);
+  const triedLinkScrollRef = useRef(false);
   // Attaching a document to a task — pulls from the shared Documents module
   // instead of duplicating storage, and lets the person upload a brand new
   // file straight from here too.
@@ -121,6 +127,21 @@ export default function TasksPage() {
   // Actually opening this page is what "seeing" new tasks means — clears
   // the badge shown everywhere else in the app.
   useEffect(() => { markTasksSeen(); }, [markTasksSeen]);
+
+  useEffect(() => {
+    if (triedLinkScrollRef.current || loading) return;
+    const targetId = searchParams.get('task');
+    if (!targetId) return;
+    triedLinkScrollRef.current = true;
+    if (tasks.some(t => t.id === targetId)) {
+      setHighlightedTaskId(targetId);
+      setTimeout(() => document.getElementById(`task-${targetId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 100);
+      setTimeout(() => setHighlightedTaskId(null), 4000);
+    } else {
+      toast.error("Tâche introuvable ou vous n'y avez pas accès");
+    }
+    setSearchParams({}, { replace: true });
+  }, [tasks, loading, searchParams, setSearchParams]);
 
   const togglePerson = (id) => {
     setSelectedIds(prev => {
@@ -279,6 +300,16 @@ export default function TasksPage() {
     } catch (err) { toast.error(err.message || 'Erreur'); }
   };
 
+  const handleCopyTaskLink = async (task) => {
+    const url = `${window.location.origin}/taches?task=${task.id}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      toast.success('Lien copié');
+    } catch {
+      toast.error('Impossible de copier le lien');
+    }
+  };
+
   const openApproval = (task) => {
     setApproving(task);
     const d = task.self_completed_at ? new Date(task.self_completed_at) : new Date();
@@ -325,9 +356,10 @@ export default function TasksPage() {
     return (
       <div
         key={t.id}
+        id={`task-${t.id}`}
         className={`rounded-2xl p-4 shadow-sm border transition-all ${
           done ? 'bg-emerald-50/60 border-emerald-100' : overdue ? 'bg-red-50 border-red-200' : waitingApproval ? 'bg-amber-50 border-amber-200' : 'bg-white border-slate-200/60'
-        }`}
+        } ${t.id === highlightedTaskId ? 'ring-2 ring-offset-2 ring-indigo-400' : ''}`}
         data-testid={`task-row-${t.id}`}
       >
         <div className="flex items-start justify-between gap-3">
@@ -404,6 +436,9 @@ export default function TasksPage() {
               </Button>
             )}
             <div className="flex gap-1">
+              <button onClick={() => handleCopyTaskLink(t)} className="text-slate-400 hover:text-indigo-600 p-1.5 rounded-lg hover:bg-slate-100" title="Copier le lien" data-testid={`copy-link-btn-${t.id}`}>
+                <Link2 className="w-3.5 h-3.5" />
+              </button>
               <button onClick={() => openAttachDialog(t)} className="text-slate-400 hover:text-sky-600 p-1.5 rounded-lg hover:bg-slate-100" title="Joindre un document" data-testid={`attach-task-btn-${t.id}`}>
                 <Paperclip className="w-3.5 h-3.5" />
               </button>
