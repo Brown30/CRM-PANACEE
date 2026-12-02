@@ -764,6 +764,35 @@ export const api = {
       return res({ tasks: data || [] });
     }
 
+    if (url === '/documents') {
+      // The shared file space (contracts, flyers, formalization papers...) —
+      // everyone sees the same list, nothing scoped per role.
+      const { data, error } = await supabase.from('documents').select('*').order('created_at', { ascending: false });
+      if (error) throw new Error(errMsg(error));
+      return res({ documents: data || [] });
+    }
+
+    if (url === '/document-shares') {
+      // Embeds the document itself so "Partagés avec moi" never needs a
+      // second round trip to show what was actually shared.
+      let q = supabase.from('document_shares').select('*, documents(*)');
+      if (params.shared_with) q = q.eq('shared_with', params.shared_with);
+      const { data, error } = await q.order('created_at', { ascending: false });
+      if (error) throw new Error(errMsg(error));
+      return res({ shares: data || [] });
+    }
+
+    if (url === '/task-attachments') {
+      // Used both scoped to one task and in bulk (TasksPage groups every
+      // attachment by task_id client-side instead of firing one query per
+      // visible task).
+      let q = supabase.from('task_attachments').select('*, documents(*)');
+      if (params.task_id) q = q.eq('task_id', params.task_id);
+      const { data, error } = await q.order('created_at', { ascending: true });
+      if (error) throw new Error(errMsg(error));
+      return res({ attachments: data || [] });
+    }
+
     if (url === '/expenses/entries') {
       // Per-month confirmation: some months a given expense (e.g. an hourly
       // salary, or someone who didn't work that month) doesn't actually get
@@ -819,6 +848,39 @@ export const api = {
       const { data, error } = await supabase.from('tasks').insert({ ...payload, id: uuidv4(), status: 'pending' }).select().single();
       if (error) throw new Error(errMsg(error));
       return res({ task: data });
+    }
+    if (url === '/documents') {
+      const { data, error } = await supabase.from('documents').insert({ ...payload, id: uuidv4() }).select().single();
+      if (error) throw new Error(errMsg(error));
+      return res({ document: data });
+    }
+    if (url === '/document-shares') {
+      // One row per recipient, so each person's own "seen" state (and badge)
+      // is independent even when the same document was shared with several
+      // people at once.
+      const { document_id, recipients, note, shared_by, shared_by_name } = payload;
+      if (!document_id || !recipients?.length) throw new Error('Document et destinataire(s) requis');
+      const rows = recipients.map(r => ({
+        id: uuidv4(), document_id, shared_with: r.id, shared_with_name: r.name,
+        shared_by, shared_by_name, note: note || null,
+      }));
+      const { data, error } = await supabase.from('document_shares').insert(rows).select();
+      if (error) throw new Error(errMsg(error));
+      return res({ shares: data });
+    }
+    if (url === '/document-shares/mark-seen') {
+      const { user_id } = payload;
+      if (!user_id) throw new Error('Utilisateur requis');
+      const { error } = await supabase.from('document_shares').update({ seen_at: new Date().toISOString() }).eq('shared_with', user_id).is('seen_at', null);
+      if (error) throw new Error(errMsg(error));
+      return res({ message: 'ok' });
+    }
+    if (url === '/task-attachments') {
+      const { task_id, document_id } = payload;
+      if (!task_id || !document_id) throw new Error('Tâche et document requis');
+      const { data, error } = await supabase.from('task_attachments').insert({ id: uuidv4(), task_id, document_id }).select('*, documents(*)').single();
+      if (error) throw new Error(errMsg(error));
+      return res({ attachment: data });
     }
     if (url === '/cash/expenses') {
       // A one-off cost (printing, a material purchase...) isn't a recurring
@@ -1234,6 +1296,26 @@ export const api = {
       const id = url.split('/')[2];
       await supabase.from('tasks').delete().eq('id', id);
       return res({ message: 'Tâche supprimée' });
+    }
+    if (url.match(/^\/documents\/([^/]+)$/)) {
+      const id = url.split('/')[2];
+      // The storage object itself has no foreign key tying it to this row,
+      // so it has to be removed explicitly — a cascade on `documents` would
+      // only clean up the metadata and leave the file orphaned in the bucket.
+      const { data: doc } = await supabase.from('documents').select('storage_path').eq('id', id).single();
+      if (doc?.storage_path) await supabase.storage.from('documents').remove([doc.storage_path]);
+      await supabase.from('documents').delete().eq('id', id);
+      return res({ message: 'Document supprimé' });
+    }
+    if (url.match(/^\/document-shares\/([^/]+)$/)) {
+      const id = url.split('/')[2];
+      await supabase.from('document_shares').delete().eq('id', id);
+      return res({ message: 'Partage retiré' });
+    }
+    if (url.match(/^\/task-attachments\/([^/]+)$/)) {
+      const id = url.split('/')[2];
+      await supabase.from('task_attachments').delete().eq('id', id);
+      return res({ message: 'Pièce jointe retirée' });
     }
     if (url.match(/^\/expenses\/entries\/([^/]+)$/)) {
       const id = url.split('/')[3];

@@ -1,8 +1,9 @@
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
-import { LayoutDashboard, Wallet, GraduationCap, LogOut, ChevronRight, ClipboardList, Gauge } from 'lucide-react';
+import { LayoutDashboard, Wallet, GraduationCap, LogOut, ChevronRight, ClipboardList, Gauge, FolderOpen } from 'lucide-react';
 import TaskNotificationBadge from '@/components/TaskNotificationBadge';
+import DocumentNotificationBadge from '@/components/DocumentNotificationBadge';
 
 export default function ChooseModulePage() {
   const { user, logout, canAccessFinance, canAccessPedagogie, isProfesseur, isDirecteurPedagogique } = useAuth();
@@ -41,6 +42,12 @@ export default function ChooseModulePage() {
     key: 'productivite', to: '/taches', icon: Gauge, color: 'indigo',
     title: 'Productivité', subtitle: 'Vos tâches et votre note de productivité'
   });
+  // Shared file space (contrats, flyers, documents de l'école...) — same as
+  // Productivité, everyone gets it regardless of role.
+  cards.push({
+    key: 'documents', to: '/documents', icon: FolderOpen, color: 'sky',
+    title: 'Documents', subtitle: 'Contrats, flyers, documents partagés'
+  });
 
   const COLOR_CLASSES = {
     emerald: 'bg-emerald-50 text-emerald-600',
@@ -48,6 +55,7 @@ export default function ChooseModulePage() {
     purple: 'bg-purple-50 text-purple-600',
     teal: 'bg-teal-50 text-teal-600',
     indigo: 'bg-indigo-50 text-indigo-600',
+    sky: 'bg-sky-50 text-sky-600',
   };
 
   return (
@@ -85,6 +93,7 @@ export default function ChooseModulePage() {
                 <div className={`relative w-12 h-12 rounded-xl flex items-center justify-center shrink-0 ${COLOR_CLASSES[c.color]}`}>
                   <Icon className="w-6 h-6" />
                   {c.key === 'productivite' && <TaskNotificationBadge />}
+                  {c.key === 'documents' && <DocumentNotificationBadge />}
                 </div>
                 <div className="flex-1">
                   <p className="font-semibold text-slate-800 text-base" style={{ fontFamily: "'Outfit', sans-serif" }}>{c.title}</p>
