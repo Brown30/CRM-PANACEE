@@ -17,7 +17,7 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import {
   ArrowLeft, LogOut, Plus, CheckCircle2, Clock, AlertTriangle, Users, Gauge,
   CalendarClock, MessageCircleQuestion, ShieldCheck, ImageDown, ListTodo, CheckCheck, BarChart3,
-  ChevronDown, Pencil, Trash2, Paperclip, X, Upload
+  ChevronDown, Pencil, Trash2, Paperclip, X, Upload, FolderOpen
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { formatDateFr } from '@/lib/finance';
@@ -28,6 +28,7 @@ import {
 import { buildTaskListReminderImage } from '@/lib/taskReminderImage';
 import { downloadDataUrl } from '@/lib/paymentsTableExport';
 import { MAX_FILE_SIZE_BYTES, formatFileSize } from '@/lib/documents';
+import DocumentNotificationBadge from '@/components/DocumentNotificationBadge';
 import { uploadDocumentFile, getDocumentUrl } from '@/lib/documentsStorage';
 
 const EMPTY_FORM = { title: '', description: '', assigned_to: '', due_date: '', due_time: '' };
@@ -468,6 +469,15 @@ export default function TasksPage() {
         {canManageTasks && (
           <Button onClick={() => { setEditingTaskId(null); setForm(EMPTY_FORM); setShowCreate(true); }} className="w-full h-11 rounded-2xl flex items-center justify-center gap-2 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white font-semibold shadow-md" data-testid="task-create-btn">
             <Plus className="w-4 h-4" /> Nouvelle tâche
+          </Button>
+        )}
+
+        {/* Documents (contrats, flyers...) — réservé aux gestionnaires, et
+            seulement accessible depuis ici, pas comme module séparé */}
+        {canManageTasks && (
+          <Button onClick={() => navigate('/documents')} variant="outline" className="relative w-full h-11 rounded-2xl flex items-center justify-center gap-2 border-sky-200 text-sky-700 hover:bg-sky-50 font-semibold" data-testid="tasks-goto-documents">
+            <FolderOpen className="w-4 h-4" /> Documents
+            <DocumentNotificationBadge />
           </Button>
         )}
 

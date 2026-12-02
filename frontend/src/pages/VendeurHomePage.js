@@ -1,9 +1,8 @@
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
-import { LayoutDashboard, Percent, LogOut, ChevronRight, Gauge, FolderOpen } from 'lucide-react';
+import { LayoutDashboard, Percent, LogOut, ChevronRight, Gauge } from 'lucide-react';
 import TaskNotificationBadge from '@/components/TaskNotificationBadge';
-import DocumentNotificationBadge from '@/components/DocumentNotificationBadge';
 
 export default function VendeurHomePage() {
   const { user, logout } = useAuth();
@@ -73,22 +72,6 @@ export default function VendeurHomePage() {
             <div className="flex-1">
               <p className="font-semibold text-slate-800 text-base" style={{ fontFamily: "'Outfit', sans-serif" }}>Productivité</p>
               <p className="text-xs text-slate-400 mt-0.5">Tes tâches et ta note de productivité</p>
-            </div>
-            <ChevronRight className="w-5 h-5 text-slate-300" />
-          </button>
-
-          <button
-            onClick={() => navigate('/documents')}
-            data-testid="vendeur-goto-documents"
-            className="relative w-full bg-white border border-slate-200/60 shadow-sm rounded-2xl p-5 text-left hover:shadow-md hover:-translate-y-0.5 transition-all duration-300 flex items-center gap-4"
-          >
-            <div className="relative w-12 h-12 rounded-xl bg-sky-50 flex items-center justify-center shrink-0">
-              <FolderOpen className="w-6 h-6 text-sky-600" />
-              <DocumentNotificationBadge />
-            </div>
-            <div className="flex-1">
-              <p className="font-semibold text-slate-800 text-base" style={{ fontFamily: "'Outfit', sans-serif" }}>Documents</p>
-              <p className="text-xs text-slate-400 mt-0.5">Contrats, flyers, documents partagés</p>
             </div>
             <ChevronRight className="w-5 h-5 text-slate-300" />
           </button>
