@@ -2,6 +2,7 @@ import { Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import { GraduationCap, LayoutDashboard, LogOut, ArrowLeft } from 'lucide-react';
+import TaskNotificationBadge from '@/components/TaskNotificationBadge';
 
 export default function PedagogieLayout() {
   const { user, logout } = useAuth();
@@ -21,8 +22,9 @@ export default function PedagogieLayout() {
             <Button variant="ghost" size="sm" className="h-9 text-xs rounded-lg flex items-center gap-1.5 text-slate-500" onClick={() => navigate(-1)} data-testid="pedagogie-go-back">
               <ArrowLeft className="w-3.5 h-3.5" /> Retour
             </Button>
-            <Button variant="outline" size="sm" className="h-9 text-xs rounded-lg flex items-center gap-1.5" onClick={() => navigate('/choose-module')} data-testid="pedagogie-switch-module">
+            <Button variant="outline" size="sm" className="relative h-9 text-xs rounded-lg flex items-center gap-1.5" onClick={() => navigate('/choose-module')} data-testid="pedagogie-switch-module">
               <LayoutDashboard className="w-3.5 h-3.5" /> Changer de module
+              <TaskNotificationBadge />
             </Button>
             <Button variant="ghost" size="icon" onClick={() => { logout(); navigate('/login'); }} className="text-slate-400 hover:text-red-500 h-9 w-9" data-testid="pedagogie-logout">
               <LogOut className="w-4 h-4" />

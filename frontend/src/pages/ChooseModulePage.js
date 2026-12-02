@@ -2,6 +2,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import { LayoutDashboard, Wallet, GraduationCap, LogOut, ChevronRight, ClipboardList, Gauge } from 'lucide-react';
+import TaskNotificationBadge from '@/components/TaskNotificationBadge';
 
 export default function ChooseModulePage() {
   const { user, logout, canAccessFinance, canAccessPedagogie, isProfesseur, isDirecteurPedagogique } = useAuth();
@@ -79,10 +80,11 @@ export default function ChooseModulePage() {
                 key={c.key}
                 onClick={() => navigate(c.to)}
                 data-testid={`choose-${c.key}-btn`}
-                className="w-full bg-white border border-slate-200/60 shadow-sm rounded-2xl p-5 text-left hover:shadow-md hover:-translate-y-0.5 transition-all duration-300 flex items-center gap-4"
+                className="relative w-full bg-white border border-slate-200/60 shadow-sm rounded-2xl p-5 text-left hover:shadow-md hover:-translate-y-0.5 transition-all duration-300 flex items-center gap-4"
               >
-                <div className={`w-12 h-12 rounded-xl flex items-center justify-center shrink-0 ${COLOR_CLASSES[c.color]}`}>
+                <div className={`relative w-12 h-12 rounded-xl flex items-center justify-center shrink-0 ${COLOR_CLASSES[c.color]}`}>
                   <Icon className="w-6 h-6" />
+                  {c.key === 'productivite' && <TaskNotificationBadge />}
                 </div>
                 <div className="flex-1">
                   <p className="font-semibold text-slate-800 text-base" style={{ fontFamily: "'Outfit', sans-serif" }}>{c.title}</p>

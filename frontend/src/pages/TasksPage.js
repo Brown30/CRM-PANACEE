@@ -54,7 +54,7 @@ const TAG_PALETTE = [
 
 export default function TasksPage() {
   const navigate = useNavigate();
-  const { api, user, logout, canManageTasks } = useAuth();
+  const { api, user, logout, canManageTasks, markTasksSeen } = useAuth();
   const [tasks, setTasks] = useState([]);
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -102,6 +102,9 @@ export default function TasksPage() {
   }, [api, user, canManageTasks]);
 
   useEffect(() => { fetchData(); }, [fetchData]);
+  // Actually opening this page is what "seeing" new tasks means — clears
+  // the badge shown everywhere else in the app.
+  useEffect(() => { markTasksSeen(); }, [markTasksSeen]);
 
   const togglePerson = (id) => {
     setSelectedIds(prev => {

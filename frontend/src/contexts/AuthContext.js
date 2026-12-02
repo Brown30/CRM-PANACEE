@@ -99,11 +99,42 @@ export function AuthProvider({ children }) {
   // this flag only gates the creation/approval side.
   const canManageTasks = isAdminPrincipal || !!user?.can_manage_tasks;
 
+  // How many of this person's tasks were created since they last opened
+  // Productivité — shown as a badge from anywhere in the app (not just
+  // inside that module), so assigning someone a task is noticeable even if
+  // they're working in a completely different module right now.
+  const [newTasksCount, setNewTasksCount] = useState(0);
+
+  const refreshNewTasksCount = useCallback(async () => {
+    if (!user) { setNewTasksCount(0); return; }
+    try {
+      const { data } = await axiosInstance.get('/tasks', { params: { assigned_to: user.id } });
+      const lastSeen = user.tasks_last_seen_at ? new Date(user.tasks_last_seen_at) : null;
+      const count = (data.tasks || []).filter(t => !lastSeen || new Date(t.created_at) > lastSeen).length;
+      setNewTasksCount(count);
+    } catch { /* the badge is best-effort, never worth surfacing an error for */ }
+  }, [user, axiosInstance]);
+
+  useEffect(() => { refreshNewTasksCount(); }, [refreshNewTasksCount]);
+
+  // Called once the person actually opens Productivité — clears the badge
+  // immediately and persists the timestamp so it stays cleared on reload.
+  const markTasksSeen = useCallback(async () => {
+    if (!user) return;
+    const now = new Date().toISOString();
+    try {
+      await axiosInstance.put(`/users/${user.id}`, { tasks_last_seen_at: now });
+      setUser(prev => (prev ? { ...prev, tasks_last_seen_at: now } : prev));
+      setNewTasksCount(0);
+    } catch { /* ignore — worst case the badge reappears next time */ }
+  }, [user, axiosInstance]);
+
   return (
     <AuthContext.Provider value={{
       user, token, loading, login, logout,
       selectedMarathon, selectMarathon, setHasUnsavedChanges,
-      api: axiosInstance, isAdmin, isAdminPrincipal, isPedagogia, isProfesseur, isDirecteurPedagogique, canManageAttendance, canManagePayments, canAccessFinance, canAccessPedagogie, canManagePresence, canViewCommercial, canManageTasks
+      api: axiosInstance, isAdmin, isAdminPrincipal, isPedagogia, isProfesseur, isDirecteurPedagogique, canManageAttendance, canManagePayments, canAccessFinance, canAccessPedagogie, canManagePresence, canViewCommercial, canManageTasks,
+      newTasksCount, refreshNewTasksCount, markTasksSeen
     }}>
       {children}
     </AuthContext.Provider>

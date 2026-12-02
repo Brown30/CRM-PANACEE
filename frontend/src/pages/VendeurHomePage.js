@@ -2,6 +2,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import { LayoutDashboard, Percent, LogOut, ChevronRight, Gauge } from 'lucide-react';
+import TaskNotificationBadge from '@/components/TaskNotificationBadge';
 
 export default function VendeurHomePage() {
   const { user, logout } = useAuth();
@@ -62,10 +63,11 @@ export default function VendeurHomePage() {
           <button
             onClick={() => navigate('/taches')}
             data-testid="vendeur-goto-productivite"
-            className="w-full bg-white border border-slate-200/60 shadow-sm rounded-2xl p-5 text-left hover:shadow-md hover:-translate-y-0.5 transition-all duration-300 flex items-center gap-4"
+            className="relative w-full bg-white border border-slate-200/60 shadow-sm rounded-2xl p-5 text-left hover:shadow-md hover:-translate-y-0.5 transition-all duration-300 flex items-center gap-4"
           >
-            <div className="w-12 h-12 rounded-xl bg-indigo-50 flex items-center justify-center shrink-0">
+            <div className="relative w-12 h-12 rounded-xl bg-indigo-50 flex items-center justify-center shrink-0">
               <Gauge className="w-6 h-6 text-indigo-600" />
+              <TaskNotificationBadge />
             </div>
             <div className="flex-1">
               <p className="font-semibold text-slate-800 text-base" style={{ fontFamily: "'Outfit', sans-serif" }}>Productivité</p>
