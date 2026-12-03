@@ -26,7 +26,7 @@ import {
   computeWeeklyReport
 } from '@/lib/tasks';
 import { buildTaskListReminderImage } from '@/lib/taskReminderImage';
-import { downloadDataUrl } from '@/lib/paymentsTableExport';
+import { shareOrDownloadDataUrl } from '@/lib/paymentsTableExport';
 import { MAX_FILE_SIZE_BYTES, formatFileSize } from '@/lib/documents';
 import DocumentNotificationBadge from '@/components/DocumentNotificationBadge';
 import { uploadDocumentFile, getDocumentUrl } from '@/lib/documentsStorage';
@@ -807,12 +807,12 @@ export default function TasksPage() {
         </DialogContent>
       </Dialog>
 
-      {/* Prévisualisation de l'image avant de la télécharger */}
+      {/* Prévisualisation de l'image avant de la partager/télécharger */}
       <Dialog open={!!imagePreview} onOpenChange={(open) => !open && setImagePreview(null)}>
         <DialogContent className="max-w-md rounded-2xl">
           <DialogHeader>
             <DialogTitle style={{ fontFamily: "'Outfit', sans-serif" }}>Aperçu de l'image</DialogTitle>
-            <DialogDescription>Vérifiez avant de télécharger — rien n'est encore enregistré.</DialogDescription>
+            <DialogDescription>Vérifiez avant de partager — rien n'est encore enregistré.</DialogDescription>
           </DialogHeader>
           {imagePreview && (
             <img src={imagePreview.dataUrl} alt="Aperçu du rappel de tâches" className="w-full rounded-xl border border-slate-200/60" />
@@ -821,10 +821,10 @@ export default function TasksPage() {
             <Button variant="outline" className="flex-1 rounded-xl" onClick={() => setImagePreview(null)}>Annuler</Button>
             <Button
               className="flex-1 rounded-xl bg-indigo-600 hover:bg-indigo-700"
-              onClick={() => { downloadDataUrl(imagePreview.dataUrl, imagePreview.filename); setImagePreview(null); }}
+              onClick={async () => { await shareOrDownloadDataUrl(imagePreview.dataUrl, imagePreview.filename); setImagePreview(null); }}
               data-testid="confirm-image-download-btn"
             >
-              <ImageDown className="w-4 h-4 mr-1.5" /> Télécharger
+              <ImageDown className="w-4 h-4 mr-1.5" /> Partager / Télécharger
             </Button>
           </DialogFooter>
         </DialogContent>
