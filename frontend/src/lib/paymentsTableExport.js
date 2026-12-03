@@ -343,7 +343,9 @@ export function buildPaymentsTableImage({ title, subtitle, rows, totalPaid, tota
 
 // Triggers a browser download for a data URL (image export's PNG) without
 // pulling in a file-saving library — the same trick a plain <a download>
-// link does, just without needing the element to live in the page.
+// link does, just without needing the element to live in the page. Works on
+// desktop browsers; most mobile browsers just open the image instead of
+// saving it, which is why shareOrDownloadDataUrl below exists.
 export function downloadDataUrl(dataUrl, filename) {
   const link = document.createElement('a');
   link.href = dataUrl;
@@ -351,4 +353,27 @@ export function downloadDataUrl(dataUrl, filename) {
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
+}
+
+// On a phone, "share this image" means the native share sheet (WhatsApp,
+// Messages...) — a plain <a download> link on a data: URL doesn't trigger
+// that there, it just opens the image. Where the Web Share API supports
+// files (most mobile browsers), this hands the image straight to it;
+// everywhere else (desktop browsers mainly) it falls back to the download.
+export async function shareOrDownloadDataUrl(dataUrl, filename, { title } = {}) {
+  let shareAttempted = false;
+  try {
+    const blob = await (await fetch(dataUrl)).blob();
+    const file = new File([blob], filename, { type: blob.type || 'image/png' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      shareAttempted = true;
+      await navigator.share({ files: [file], title: title || filename });
+      return;
+    }
+  } catch {
+    // Cancelling the native share sheet also lands here (AbortError) — in
+    // that case the person made a choice, so don't force a download on top.
+    if (shareAttempted) return;
+  }
+  downloadDataUrl(dataUrl, filename);
 }
