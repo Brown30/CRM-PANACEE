@@ -11,7 +11,12 @@ import { Plus, Search, Phone, Mail, MapPin, Calendar, Filter, X, FileText, Downl
 import { toast } from 'sonner';
 import { buildFichaInscricaoPdf } from '@/lib/fichaInscricao';
 import { slugifyFileName } from '@/lib/certificate';
-import { buildInscritosListPdf } from '@/lib/inscritosExport';
+import { buildInscritosListPdf, buildInscritosListCsv, downloadCsvFile } from '@/lib/inscritosExport';
+
+// Every real lead status this export dialog lets someone include —
+// "inscrits" (Inscrit/Participant) and "non-inscrits" (everything else)
+// are just different selections of these, not a separate concept.
+const EXPORT_STATUSES = ['Potentiel', 'Très intéressé', 'Inscrit', 'Participant', 'Pa enterese ditou'];
 
 export default function LeadsPage() {
   const { api, user, selectedMarathon, isAdmin } = useAuth();
@@ -35,6 +40,10 @@ export default function LeadsPage() {
   const [otherMarathons, setOtherMarathons] = useState([]);
   const [transferring, setTransferring] = useState(false);
   const [exportingList, setExportingList] = useState(false);
+  const [showExportDialog, setShowExportDialog] = useState(false);
+  const [exportFormat, setExportFormat] = useState('pdf');
+  // Defaults to today's old behaviour (Inscrit + Participant only).
+  const [exportStatuses, setExportStatuses] = useState(new Set(['Inscrit', 'Participant']));
   const [formData, setFormData] = useState({
     date: new Date().toISOString().split('T')[0],
     full_name: '', phone: '', email: '', payment_method: '',
@@ -154,8 +163,17 @@ export default function LeadsPage() {
     setGeneratingFicha(false);
   };
 
-  const handleExportInscritos = async () => {
+  const toggleExportStatus = (status) => {
+    setExportStatuses(prev => {
+      const next = new Set(prev);
+      if (next.has(status)) next.delete(status); else next.add(status);
+      return next;
+    });
+  };
+
+  const handleExport = async () => {
     if (!selectedMarathon) return;
+    if (exportStatuses.size === 0) { toast.error('Choisissez au moins un statut'); return; }
     setExportingList(true);
     try {
       const params = { marathon_id: selectedMarathon.id };
@@ -169,30 +187,40 @@ export default function LeadsPage() {
       }
       const { data } = await api.get('/leads', { params });
       const vMap = Object.fromEntries(vendeurs.map(v => [v.id, v.name]));
-      // "Inscrit" is the whole enrolled group — a lead that became a "Participant"
-      // (attended) is still part of it, not a separate bucket.
       const rows = (data.leads || [])
-        .filter(l => l.status === 'Inscrit' || l.status === 'Participant')
+        .filter(l => exportStatuses.has(l.status))
         .map(l => ({
           full_name: l.full_name,
           address: l.address,
           phone: l.phone,
           payment_method: l.payment_method,
-          vendeur_name: vMap[l.vendeur_id] || ''
+          vendeur_name: vMap[l.vendeur_id] || '',
+          status: l.status
         }));
       const vendorLabel = !isAdmin
         ? (user?.name || '')
         : vendeurFilter !== 'all'
           ? (vMap[vendeurFilter] || '')
           : 'Tous les vendeurs';
-      const pdf = buildInscritosListPdf({
-        title: 'Liste des inscrits',
-        subtitle: `${selectedMarathon.name} (${selectedMarathon.formation}) — ${vendorLabel}`,
-        rows,
-        showVendeur
-      });
+      // Only call it "Liste des inscrits" when that's literally what was
+      // asked for — any other selection is a generic "Liste des leads",
+      // with the chosen statuses spelled out in the subtitle.
+      const isInscritsOnly = exportStatuses.size === 2 && exportStatuses.has('Inscrit') && exportStatuses.has('Participant');
+      const title = isInscritsOnly ? 'Liste des inscrits' : 'Liste des leads';
+      const statusLabel = EXPORT_STATUSES.filter(s => exportStatuses.has(s)).join(', ');
+      const subtitle = `${selectedMarathon.name} (${selectedMarathon.formation}) — ${vendorLabel} — ${statusLabel}`;
+      const namePrefix = isInscritsOnly ? 'Inscrits' : 'Leads';
       const suffix = showVendeur ? '' : `_${slugifyFileName(vendorLabel)}`;
-      pdf.save(`Inscrits_${slugifyFileName(selectedMarathon.name)}${suffix}.pdf`);
+      const filenameBase = `${namePrefix}_${slugifyFileName(selectedMarathon.name)}${suffix}`;
+
+      if (exportFormat === 'csv') {
+        const csv = buildInscritosListCsv({ rows, showVendeur, showTag: true });
+        downloadCsvFile(csv, `${filenameBase}.csv`);
+      } else {
+        const pdf = buildInscritosListPdf({ title, subtitle, rows, showVendeur, showTag: true });
+        pdf.save(`${filenameBase}.pdf`);
+      }
+      setShowExportDialog(false);
     } catch (err) {
       toast.error(err.message || 'Erreur export');
     }
@@ -295,14 +323,13 @@ export default function LeadsPage() {
         </h2>
         <div className="flex items-center gap-2">
           <Button
-            onClick={handleExportInscritos}
+            onClick={() => setShowExportDialog(true)}
             variant="outline"
             className="flex items-center gap-2 h-10 text-sm rounded-xl"
-            disabled={exportingList}
-            data-testid="export-inscrits-btn"
-            title={isAdmin ? "Exporte les Inscrit(e)s selon le filtre Vendeur ci-dessous" : "Exporte vos Inscrit(e)s"}
+            data-testid="export-leads-btn"
+            title={isAdmin ? "Exporte des leads selon le filtre Vendeur ci-dessous" : "Exporte vos leads"}
           >
-            <Download className="w-4 h-4" /> {exportingList ? 'Export...' : 'Exporter PDF'}
+            <Download className="w-4 h-4" /> Exporter
           </Button>
           {isAdmin && (
             <Button
@@ -649,6 +676,67 @@ export default function LeadsPage() {
             <Button type="button" variant="outline" className="flex-1 h-12 rounded-xl" onClick={() => setShowTransfer(false)}>Annuler</Button>
             <Button type="button" className="btn-primary flex-1" onClick={handleTransfer} disabled={transferring} data-testid="transfer-confirm-btn">
               {transferring ? 'Transfert...' : 'Transférer'}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Export des leads — format et statuts à inclure */}
+      <Dialog open={showExportDialog} onOpenChange={setShowExportDialog}>
+        <DialogContent className="max-w-sm rounded-2xl">
+          <DialogHeader>
+            <DialogTitle style={{ fontFamily: "'Outfit', sans-serif" }}>Exporter les leads</DialogTitle>
+            <DialogDescription>Choisissez le format et les statuts à inclure</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div>
+              <Label className="text-xs font-semibold text-slate-500 mb-1.5 block">Format</Label>
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  variant={exportFormat === 'pdf' ? 'default' : 'outline'}
+                  className={`flex-1 h-9 rounded-lg ${exportFormat === 'pdf' ? 'btn-primary' : ''}`}
+                  onClick={() => setExportFormat('pdf')}
+                  data-testid="export-format-pdf"
+                >
+                  PDF
+                </Button>
+                <Button
+                  type="button"
+                  variant={exportFormat === 'csv' ? 'default' : 'outline'}
+                  className={`flex-1 h-9 rounded-lg ${exportFormat === 'csv' ? 'btn-primary' : ''}`}
+                  onClick={() => setExportFormat('csv')}
+                  data-testid="export-format-csv"
+                >
+                  CSV
+                </Button>
+              </div>
+            </div>
+            <div>
+              <Label className="text-xs font-semibold text-slate-500 mb-1.5 block">Statuts à inclure</Label>
+              <div className="space-y-1.5">
+                {EXPORT_STATUSES.map(status => {
+                  const checked = exportStatuses.has(status);
+                  return (
+                    <button
+                      key={status}
+                      type="button"
+                      onClick={() => toggleExportStatus(status)}
+                      data-testid={`export-status-${status}`}
+                      className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl text-left transition-colors ${checked ? 'bg-emerald-50/70' : 'hover:bg-slate-50'}`}
+                    >
+                      <Checkbox checked={checked} onCheckedChange={() => toggleExportStatus(status)} />
+                      <span className={`flex-1 text-sm ${checked ? 'text-slate-800 font-medium' : 'text-slate-500'}`}>{status}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+          <div className="flex gap-3 pt-2">
+            <Button type="button" variant="outline" className="flex-1 h-12 rounded-xl" onClick={() => setShowExportDialog(false)}>Annuler</Button>
+            <Button type="button" className="btn-primary flex-1" onClick={handleExport} disabled={exportingList} data-testid="export-confirm-btn">
+              {exportingList ? 'Export...' : 'Exporter'}
             </Button>
           </div>
         </DialogContent>
