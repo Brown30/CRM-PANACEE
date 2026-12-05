@@ -2,7 +2,7 @@ import jsPDF from 'jspdf';
 
 // Simple table renderer (no autotable dependency): draws a header row and
 // striped body rows, paginating automatically when content overflows a page.
-export function buildInscritosListPdf({ title, subtitle, rows, showVendeur }) {
+export function buildInscritosListPdf({ title, subtitle, rows, showVendeur, showTag }) {
   const pdf = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
   const pageWidth = pdf.internal.pageSize.getWidth();
   const pageHeight = pdf.internal.pageSize.getHeight();
@@ -21,13 +21,17 @@ export function buildInscritosListPdf({ title, subtitle, rows, showVendeur }) {
   pdf.text(subtitle, margin, y);
   y += 22;
 
+  // Fixed widths regardless of which optional columns are active (rather
+  // than stretching to fill the page) — simpler, and the worst case (both
+  // Vendeur and Tag shown) still comfortably fits the landscape page.
   const columns = [
-    { key: '_idx', label: '#', width: 30 },
-    { key: 'full_name', label: 'Nom complet', width: showVendeur ? 155 : 175 },
-    { key: 'address', label: 'Adresse', width: showVendeur ? 190 : 230 },
-    { key: 'phone', label: 'Téléphone', width: showVendeur ? 110 : 130 },
-    { key: 'payment_method', label: 'Mode de paiement', width: showVendeur ? 125 : 145 },
-    ...(showVendeur ? [{ key: 'vendeur_name', label: 'Vendeur', width: 110 }] : []),
+    { key: '_idx', label: '#', width: 28 },
+    { key: 'full_name', label: 'Nom complet', width: 145 },
+    { key: 'address', label: 'Adresse', width: 175 },
+    { key: 'phone', label: 'Téléphone', width: 100 },
+    { key: 'payment_method', label: 'Mode de paiement', width: 115 },
+    ...(showVendeur ? [{ key: 'vendeur_name', label: 'Vendeur', width: 95 }] : []),
+    ...(showTag ? [{ key: 'status', label: 'Tag', width: 80 }] : []),
   ];
 
   const tableWidth = columns.reduce((s, c) => s + c.width, 0);
@@ -97,13 +101,50 @@ export function buildInscritosListPdf({ title, subtitle, rows, showVendeur }) {
     pdf.setFont('helvetica', 'italic');
     pdf.setFontSize(10);
     pdf.setTextColor(148, 163, 184);
-    pdf.text('Aucun inscrit', startX + 6, y + 16);
+    pdf.text('Aucun résultat', startX + 6, y + 16);
   }
 
   pdf.setFont('helvetica', 'normal');
   pdf.setFontSize(8);
   pdf.setTextColor(148, 163, 184);
-  pdf.text(`${rows.length} inscrit(s)`, margin, pageHeight - 16);
+  pdf.text(`${rows.length} résultat(s)`, margin, pageHeight - 16);
 
   return pdf;
+}
+
+const csvEscape = (value) => {
+  const str = String(value ?? '');
+  return /[",\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
+};
+
+// Same rows/columns as the PDF above, as a CSV string — kept as a plain
+// string builder (no library) since the format is this simple.
+export function buildInscritosListCsv({ rows, showVendeur, showTag }) {
+  const columns = [
+    { key: 'full_name', label: 'Nom complet' },
+    { key: 'address', label: 'Adresse' },
+    { key: 'phone', label: 'Téléphone' },
+    { key: 'payment_method', label: 'Mode de paiement' },
+    ...(showVendeur ? [{ key: 'vendeur_name', label: 'Vendeur' }] : []),
+    ...(showTag ? [{ key: 'status', label: 'Tag' }] : []),
+  ];
+  const lines = [
+    columns.map(c => csvEscape(c.label)).join(','),
+    ...rows.map(row => columns.map(c => csvEscape(row[c.key])).join(',')),
+  ];
+  return lines.join('\r\n');
+}
+
+// A leading BOM so Excel (including a French Windows install) opens the
+// file as UTF-8 instead of mangling accented characters.
+export function downloadCsvFile(content, filename) {
+  const blob = new Blob(['﻿' + content], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
 }
