@@ -5,10 +5,21 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
-import { ArrowLeft, GraduationCap, Calendar, Phone, Check, X, Plus, ClipboardList, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, UserPlus, Search, AlertTriangle } from 'lucide-react';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { ArrowLeft, GraduationCap, Calendar, Phone, Check, X, Plus, ClipboardList, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, UserPlus, Search, AlertTriangle, AlertCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import { formatDateFr, todayStr, formatAmount } from '@/lib/finance';
 import { weekendDatesBetween, dayLabel } from '@/lib/pedagogie';
+
+// The 3 states a session's attendance can be in for one participant —
+// "absent" is the default, matching how an unmarked lead already reads.
+const STATUS_ORDER = ['absent', 'present', 'absent_motif'];
+const STATUS_META = {
+  present: { label: 'Présent', icon: Check, badgeClass: 'bg-emerald-100 text-emerald-700 border-emerald-200' },
+  absent: { label: 'Absent', icon: X, badgeClass: 'bg-slate-100 text-slate-500 border-slate-200' },
+  absent_motif: { label: 'Absent avec motif', icon: AlertCircle, badgeClass: 'bg-amber-100 text-amber-700 border-amber-200' },
+};
 
 export default function PresenceCourseDetailPage() {
   const { marathonId } = useParams();
@@ -22,6 +33,13 @@ export default function PresenceCourseDetailPage() {
   const [loading, setLoading] = useState(true);
   const [rosterLoading, setRosterLoading] = useState(false);
   const [savingId, setSavingId] = useState(null);
+  const [rosterStatusFilter, setRosterStatusFilter] = useState('all');
+  const [openRowId, setOpenRowId] = useState(null);
+  // The row currently prompting for a reason — "absent avec motif" needs one
+  // typed in before it can save, unlike the other two options.
+  const [reasonDialogRow, setReasonDialogRow] = useState(null);
+  const [reasonDraft, setReasonDraft] = useState('');
+  const [savingReason, setSavingReason] = useState(false);
 
   const [showAddDate, setShowAddDate] = useState(false);
   const [newDate, setNewDate] = useState('');
@@ -65,6 +83,11 @@ export default function PresenceCourseDetailPage() {
     return inscritLeads.filter(l => l.full_name?.toLowerCase().includes(q) || l.phone?.includes(q));
   }, [inscritLeads, participantSearch]);
 
+  const filteredRoster = useMemo(
+    () => roster.filter(r => rosterStatusFilter === 'all' || r.attendance_status === rosterStatusFilter),
+    [roster, rosterStatusFilter]
+  );
+
   const sessions = useMemo(() => {
     if (!marathon) return [];
     const weekend = weekendDatesBetween(marathon.end_date, marathon.course_end_date).map(date => ({ date, type: 'weekend' }));
@@ -97,33 +120,60 @@ export default function PresenceCourseDetailPage() {
 
   useEffect(() => { loadRoster(); }, [loadRoster]);
 
-  const toggle = async (row) => {
-    // Undoing a presence already marked (they weren't actually there) is
-    // admin-only, to keep a careless tap from erasing someone else's
-    // attendance record. Marking someone present in the first place is
-    // restricted to admins and the Directeur Pédagogique — everyone else with
-    // access to this page (e.g. a plain pedagogia grant) can only view it.
-    if (row.present === true) {
-      if (!isAdmin) {
-        toast.error('Seul un admin peut retirer une présence déjà marquée');
-        return;
-      }
-    } else if (!canManagePresence) {
-      toast.error('Seul un admin ou le Directeur Pédagogique peut marquer une présence');
+  // Changing away from an already-"présent" status is admin-only (undoing a
+  // marked presence shouldn't be a careless tap); setting any status from
+  // absent/absent-avec-motif is open to admins and the Directeur Pédagogique
+  // — everyone else with access to this page (e.g. a plain pedagogia grant)
+  // can only view it. Same rule as before, just generalized to 3 states.
+  const canChangeStatus = (row, newStatus) => {
+    if (row.attendance_status === 'present' && newStatus !== 'present') return isAdmin;
+    return canManagePresence;
+  };
+
+  const handleSetStatus = async (row, newStatus, reasonText = '') => {
+    if (!canChangeStatus(row, newStatus)) {
+      toast.error(row.attendance_status === 'present'
+        ? 'Seul un admin peut changer une présence déjà marquée'
+        : 'Seul un admin ou le Directeur Pédagogique peut modifier la présence');
       return;
     }
-    const previous = row.present;
-    const newPresent = row.present !== true;
+    const previousStatus = row.attendance_status;
+    const previousReason = row.attendance_reason;
     setSavingId(row.lead_id);
-    setRoster(prev => prev.map(r => r.lead_id === row.lead_id ? { ...r, present: newPresent } : r));
+    setRoster(prev => prev.map(r => r.lead_id === row.lead_id
+      ? { ...r, attendance_status: newStatus, attendance_reason: newStatus === 'absent_motif' ? reasonText : '', present: newStatus === 'present' }
+      : r
+    ));
     try {
-      await api.post('/attendance/mark', { marathon_id: marathonId, lead_id: row.lead_id, date: selectedDate, present: newPresent, skip_status_update: true });
+      await api.post('/attendance/mark', {
+        marathon_id: marathonId, lead_id: row.lead_id, date: selectedDate,
+        attendance_status: newStatus, reason: newStatus === 'absent_motif' ? reasonText : null,
+        skip_status_update: true
+      });
       await loadRoster();
     } catch (err) {
       toast.error(err.message || 'Erreur enregistrement');
-      setRoster(prev => prev.map(r => r.lead_id === row.lead_id ? { ...r, present: previous } : r));
+      setRoster(prev => prev.map(r => r.lead_id === row.lead_id ? { ...r, attendance_status: previousStatus, attendance_reason: previousReason } : r));
     }
     setSavingId(null);
+  };
+
+  const handleStatusOptionClick = (row, newStatus) => {
+    setOpenRowId(null);
+    if (newStatus === 'absent_motif') {
+      setReasonDialogRow(row);
+      setReasonDraft(row.attendance_status === 'absent_motif' ? (row.attendance_reason || '') : '');
+      return;
+    }
+    handleSetStatus(row, newStatus);
+  };
+
+  const handleConfirmReason = async () => {
+    if (!reasonDraft.trim()) { toast.error('Motif requis'); return; }
+    setSavingReason(true);
+    await handleSetStatus(reasonDialogRow, 'absent_motif', reasonDraft.trim());
+    setSavingReason(false);
+    setReasonDialogRow(null);
   };
 
   // Inscrit -> Participant is still a deliberate, explicit action (not an
@@ -437,13 +487,26 @@ export default function PresenceCourseDetailPage() {
 
       {selectedDate && (
         <>
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center justify-between gap-3 flex-wrap">
             <p className="text-sm text-slate-500">{presentCount}/{roster.length} présent(s) le {formatDateFr(selectedDate)}</p>
-            {canManagePresence && (
-              <Button variant="outline" size="sm" className="h-8 text-xs rounded-lg flex items-center gap-1.5 shrink-0" onClick={openAddParticipant} data-testid="pedagogie-open-add-participant">
-                <UserPlus className="w-3.5 h-3.5" /> Ajouter des participants
-              </Button>
-            )}
+            <div className="flex items-center gap-2">
+              <Select value={rosterStatusFilter} onValueChange={setRosterStatusFilter}>
+                <SelectTrigger className="h-8 text-xs rounded-lg w-[170px]" data-testid="pedagogie-presence-filter">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Tous les statuts</SelectItem>
+                  <SelectItem value="absent">Absent</SelectItem>
+                  <SelectItem value="present">Présent</SelectItem>
+                  <SelectItem value="absent_motif">Absent avec motif</SelectItem>
+                </SelectContent>
+              </Select>
+              {canManagePresence && (
+                <Button variant="outline" size="sm" className="h-8 text-xs rounded-lg flex items-center gap-1.5 shrink-0" onClick={openAddParticipant} data-testid="pedagogie-open-add-participant">
+                  <UserPlus className="w-3.5 h-3.5" /> Ajouter des participants
+                </Button>
+              )}
+            </div>
           </div>
 
           <div className="space-y-2">
@@ -453,38 +516,75 @@ export default function PresenceCourseDetailPage() {
               </div>
             ) : (
               <>
-                {roster.map(row => (
-                  <div
-                    key={row.lead_id}
-                    className={`w-full flex items-center gap-3 p-4 rounded-2xl border shadow-sm transition-all ${
-                      row.present === true ? 'bg-emerald-50 border-emerald-200' : 'bg-white border-slate-200/60'
-                    }`}
-                    data-testid={`pedagogie-attendance-row-${row.lead_id}`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => toggle(row)}
-                      disabled={savingId === row.lead_id || (row.present === true ? !isAdmin : !canManagePresence)}
-                      className={`w-14 h-14 rounded-2xl flex items-center justify-center shrink-0 transition-all disabled:opacity-60 ${
-                        row.present === true ? 'bg-emerald-500' : 'bg-slate-100 hover:bg-emerald-100'
+                {filteredRoster.map(row => {
+                  const meta = STATUS_META[row.attendance_status] || STATUS_META.absent;
+                  const StatusIcon = meta.icon;
+                  const triggerDisabled = savingId === row.lead_id || (row.attendance_status === 'present' ? !isAdmin : !canManagePresence);
+                  return (
+                    <div
+                      key={row.lead_id}
+                      className={`w-full flex items-center gap-3 p-4 rounded-2xl border shadow-sm transition-all ${
+                        row.attendance_status === 'present' ? 'bg-emerald-50 border-emerald-200'
+                          : row.attendance_status === 'absent_motif' ? 'bg-amber-50 border-amber-200'
+                          : 'bg-white border-slate-200/60'
                       }`}
-                      title={row.present === true ? (isAdmin ? 'Retirer la présence' : 'Seul un admin peut retirer une présence') : (canManagePresence ? 'Marquer présent' : 'Seul un admin ou le Directeur Pédagogique peut marquer une présence')}
-                      data-testid={`pedagogie-check-${row.lead_id}`}
+                      data-testid={`pedagogie-attendance-row-${row.lead_id}`}
                     >
-                      <Check className={`w-7 h-7 ${row.present === true ? 'text-white' : 'text-slate-300'}`} strokeWidth={3} />
-                    </button>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-slate-800 truncate">{row.full_name}</p>
-                      <span className="flex items-center gap-1 text-xs text-slate-400">
-                        <Phone className="w-3 h-3" />{row.phone}
-                      </span>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium text-slate-800 truncate">{row.full_name}</p>
+                        <span className="flex items-center gap-1 text-xs text-slate-400">
+                          <Phone className="w-3 h-3" />{row.phone}
+                        </span>
+                        {row.attendance_status === 'absent_motif' && row.attendance_reason && (
+                          <p className="text-xs text-amber-700 mt-1 italic">"{row.attendance_reason}"</p>
+                        )}
+                      </div>
+                      <Popover open={openRowId === row.lead_id} onOpenChange={(open) => setOpenRowId(open ? row.lead_id : null)}>
+                        <PopoverTrigger asChild>
+                          <button
+                            type="button"
+                            disabled={triggerDisabled}
+                            className={`flex items-center gap-1.5 pl-3 pr-2 py-2 rounded-xl border shrink-0 transition-all disabled:opacity-60 ${meta.badgeClass}`}
+                            title={triggerDisabled ? (row.attendance_status === 'present' ? 'Seul un admin peut changer une présence déjà marquée' : 'Seul un admin ou le Directeur Pédagogique peut modifier la présence') : 'Changer le statut'}
+                            data-testid={`pedagogie-status-trigger-${row.lead_id}`}
+                          >
+                            <StatusIcon className="w-4 h-4" />
+                            <span className="text-xs font-semibold">{meta.label}</span>
+                            <ChevronDown className="w-3.5 h-3.5 opacity-60" />
+                          </button>
+                        </PopoverTrigger>
+                        <PopoverContent className="w-56 p-1.5" align="end">
+                          <div className="space-y-0.5">
+                            {STATUS_ORDER.map(s => {
+                              const OptionIcon = STATUS_META[s].icon;
+                              const active = row.attendance_status === s;
+                              return (
+                                <button
+                                  key={s}
+                                  type="button"
+                                  onClick={() => handleStatusOptionClick(row, s)}
+                                  className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm text-left transition-colors ${active ? 'bg-slate-100 font-semibold text-slate-800' : 'text-slate-600 hover:bg-slate-50'}`}
+                                  data-testid={`pedagogie-status-option-${s}-${row.lead_id}`}
+                                >
+                                  <OptionIcon className="w-4 h-4 shrink-0" /> {STATUS_META[s].label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </PopoverContent>
+                      </Popover>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
                 {roster.length === 0 && (
                   <div className="text-center py-16 text-slate-400">
                     <GraduationCap className="w-10 h-10 mx-auto mb-2 text-slate-300" />
                     <p className="font-medium">Aucun participant pour ce cours</p>
+                  </div>
+                )}
+                {roster.length > 0 && filteredRoster.length === 0 && (
+                  <div className="text-center py-16 text-slate-400">
+                    <p className="font-medium">Aucun résultat pour ce filtre</p>
                   </div>
                 )}
               </>
@@ -565,6 +665,32 @@ export default function PresenceCourseDetailPage() {
             )}
           </div>
           <Button type="button" variant="outline" className="w-full h-11 rounded-xl" onClick={() => setShowAddParticipant(false)}>Fermer</Button>
+        </DialogContent>
+      </Dialog>
+
+      {/* Motif requis avant de pouvoir enregistrer "Absent avec motif" */}
+      <Dialog open={!!reasonDialogRow} onOpenChange={(open) => !open && setReasonDialogRow(null)}>
+        <DialogContent className="max-w-sm rounded-2xl">
+          <DialogHeader>
+            <DialogTitle style={{ fontFamily: "'Outfit', sans-serif" }}>Absent avec motif</DialogTitle>
+            <DialogDescription>{reasonDialogRow?.full_name}</DialogDescription>
+          </DialogHeader>
+          <div>
+            <Label className="text-xs font-semibold text-slate-500">Motif *</Label>
+            <Input
+              value={reasonDraft}
+              onChange={e => setReasonDraft(e.target.value)}
+              className="input-field mt-1"
+              placeholder="Ex: Maladie, voyage..."
+              data-testid="pedagogie-reason-input"
+            />
+          </div>
+          <div className="flex gap-3 pt-2">
+            <Button type="button" variant="outline" className="flex-1 h-12 rounded-xl" onClick={() => setReasonDialogRow(null)}>Annuler</Button>
+            <Button type="button" className="btn-primary flex-1" onClick={handleConfirmReason} disabled={savingReason} data-testid="pedagogie-reason-confirm">
+              {savingReason ? 'Enregistrement...' : 'Confirmer'}
+            </Button>
+          </div>
         </DialogContent>
       </Dialog>
     </div>

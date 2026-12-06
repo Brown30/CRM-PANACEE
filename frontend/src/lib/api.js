@@ -343,14 +343,25 @@ export const api = {
       leadsQ = params.status ? leadsQ.eq('status', params.status) : leadsQ.in('status', ['Inscrit', 'Participant']);
       const { data: leads, error: leadsErr } = await leadsQ.order('full_name', { ascending: true });
       if (leadsErr) throw new Error(leadsErr.message);
-      const { data: att, error: attErr } = await supabase.from('attendance').select('lead_id, present')
+      const { data: att, error: attErr } = await supabase.from('attendance').select('lead_id, present, status, reason')
         .eq('marathon_id', params.marathon_id).eq('date', params.date);
       if (attErr) throw new Error(attErr.message);
-      const attMap = Object.fromEntries((att || []).map(a => [a.lead_id, a.present]));
-      const roster = (leads || []).map(l => ({
-        lead_id: l.id, full_name: l.full_name, phone: l.phone, status: l.status,
-        present: attMap[l.id] ?? null
-      }));
+      const attMap = Object.fromEntries((att || []).map(a => [a.lead_id, a]));
+      const roster = (leads || []).map(l => {
+        const a = attMap[l.id];
+        const present = a?.present ?? null;
+        // Pédagogie's 3-state model (present/absent/absent_motif) reads from
+        // the `status` column when it's set, falling back to the plain
+        // boolean for rows written before it existed — an old "present" row
+        // just shows as "present" here too, nothing to migrate.
+        const attendance_status = a?.status || (present === true ? 'present' : 'absent');
+        return {
+          lead_id: l.id, full_name: l.full_name, phone: l.phone, status: l.status,
+          present,
+          attendance_status,
+          attendance_reason: a?.status === 'absent_motif' ? (a?.reason || '') : ''
+        };
+      });
       return res({ roster });
     }
 
@@ -1087,15 +1098,25 @@ export const api = {
     }
 
     if (url === '/attendance/mark') {
-      const { marathon_id, lead_id, date, present, skip_status_update } = payload;
+      const { marathon_id, lead_id, date, present, attendance_status, reason, skip_status_update } = payload;
+      // Pédagogie's 3-state model resolves its own boolean here so every
+      // other reader of `attendance.present` (the CRM Présence page, the
+      // attendance report) keeps working unchanged — "absent avec motif" is
+      // still, simply, not present.
+      const resolvedPresent = attendance_status ? attendance_status === 'present' : present;
+      const resolvedReason = attendance_status === 'absent_motif' ? (reason || null) : null;
       const { data: existing, error: findErr } = await supabase.from('attendance').select('id')
         .eq('marathon_id', marathon_id).eq('lead_id', lead_id).eq('date', date).maybeSingle();
       if (findErr) throw new Error(findErr.message);
       if (existing) {
-        const { error } = await supabase.from('attendance').update({ present, updated_at: new Date().toISOString() }).eq('id', existing.id);
+        const { error } = await supabase.from('attendance').update({
+          present: resolvedPresent, status: attendance_status || null, reason: resolvedReason, updated_at: new Date().toISOString()
+        }).eq('id', existing.id);
         if (error) throw new Error(errMsg(error));
       } else {
-        const { error } = await supabase.from('attendance').insert({ id: uuidv4(), marathon_id, lead_id, date, present });
+        const { error } = await supabase.from('attendance').insert({
+          id: uuidv4(), marathon_id, lead_id, date, present: resolvedPresent, status: attendance_status || null, reason: resolvedReason
+        });
         if (error) throw new Error(errMsg(error));
       }
       // Business rule: showing up for a session promotes an enrolled lead to Participant.
@@ -1104,7 +1125,7 @@ export const api = {
       // Pédagogie's Présence only ever lists Participants already, and status changes there
       // belong on the Leads page instead, so it passes skip_status_update to opt out.
       if (skip_status_update) return res({ message: 'ok' });
-      if (present) {
+      if (resolvedPresent) {
         const { data: lead } = await supabase.from('leads').select('status').eq('id', lead_id).single();
         if (lead?.status === 'Inscrit') {
           await supabase.from('leads').update({ status: 'Participant' }).eq('id', lead_id);
