@@ -212,12 +212,20 @@ export default function LeadsPage() {
       const namePrefix = isInscritsOnly ? 'Inscrits' : 'Leads';
       const suffix = showVendeur ? '' : `_${slugifyFileName(vendorLabel)}`;
       const filenameBase = `${namePrefix}_${slugifyFileName(selectedMarathon.name)}${suffix}`;
+      const columns = [
+        { key: 'full_name', label: 'Nom complet', width: 145 },
+        { key: 'address', label: 'Adresse', width: 175 },
+        { key: 'phone', label: 'Téléphone', width: 100 },
+        { key: 'payment_method', label: 'Mode de paiement', width: 115 },
+        ...(showVendeur ? [{ key: 'vendeur_name', label: 'Vendeur', width: 95 }] : []),
+        { key: 'status', label: 'Tag', width: 80 },
+      ];
 
       if (exportFormat === 'csv') {
-        const csv = buildInscritosListCsv({ rows, showVendeur, showTag: true });
+        const csv = buildInscritosListCsv({ rows, columns });
         downloadCsvFile(csv, `${filenameBase}.csv`);
       } else {
-        const pdf = buildInscritosListPdf({ title, subtitle, rows, showVendeur, showTag: true });
+        const pdf = buildInscritosListPdf({ title, subtitle, rows, columns });
         pdf.save(`${filenameBase}.pdf`);
       }
       setShowExportDialog(false);

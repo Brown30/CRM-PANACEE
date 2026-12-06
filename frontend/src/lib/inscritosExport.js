@@ -2,7 +2,10 @@ import jsPDF from 'jspdf';
 
 // Simple table renderer (no autotable dependency): draws a header row and
 // striped body rows, paginating automatically when content overflows a page.
-export function buildInscritosListPdf({ title, subtitle, rows, showVendeur, showTag }) {
+// `columns` is caller-defined ({key, label, width}) so this same renderer
+// serves any export (leads, presence+paiement...) instead of hardcoding one
+// fixed column set — an implicit "#" index column is always prepended.
+export function buildInscritosListPdf({ title, subtitle, rows, columns: dataColumns }) {
   const pdf = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
   const pageWidth = pdf.internal.pageSize.getWidth();
   const pageHeight = pdf.internal.pageSize.getHeight();
@@ -21,18 +24,7 @@ export function buildInscritosListPdf({ title, subtitle, rows, showVendeur, show
   pdf.text(subtitle, margin, y);
   y += 22;
 
-  // Fixed widths regardless of which optional columns are active (rather
-  // than stretching to fill the page) — simpler, and the worst case (both
-  // Vendeur and Tag shown) still comfortably fits the landscape page.
-  const columns = [
-    { key: '_idx', label: '#', width: 28 },
-    { key: 'full_name', label: 'Nom complet', width: 145 },
-    { key: 'address', label: 'Adresse', width: 175 },
-    { key: 'phone', label: 'Téléphone', width: 100 },
-    { key: 'payment_method', label: 'Mode de paiement', width: 115 },
-    ...(showVendeur ? [{ key: 'vendeur_name', label: 'Vendeur', width: 95 }] : []),
-    ...(showTag ? [{ key: 'status', label: 'Tag', width: 80 }] : []),
-  ];
+  const columns = [{ key: '_idx', label: '#', width: 28 }, ...dataColumns];
 
   const tableWidth = columns.reduce((s, c) => s + c.width, 0);
   const startX = margin;
@@ -117,17 +109,11 @@ const csvEscape = (value) => {
   return /[",\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
 };
 
-// Same rows/columns as the PDF above, as a CSV string — kept as a plain
-// string builder (no library) since the format is this simple.
-export function buildInscritosListCsv({ rows, showVendeur, showTag }) {
-  const columns = [
-    { key: 'full_name', label: 'Nom complet' },
-    { key: 'address', label: 'Adresse' },
-    { key: 'phone', label: 'Téléphone' },
-    { key: 'payment_method', label: 'Mode de paiement' },
-    ...(showVendeur ? [{ key: 'vendeur_name', label: 'Vendeur' }] : []),
-    ...(showTag ? [{ key: 'status', label: 'Tag' }] : []),
-  ];
+// Same idea as the PDF above, as a CSV string — kept as a plain string
+// builder (no library) since the format is this simple. No implicit index
+// column here (CSVs are meant to be re-sorted/filtered, a fixed "#" wouldn't
+// mean much once that happens).
+export function buildInscritosListCsv({ rows, columns }) {
   const lines = [
     columns.map(c => csvEscape(c.label)).join(','),
     ...rows.map(row => columns.map(c => csvEscape(row[c.key])).join(',')),

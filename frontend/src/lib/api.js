@@ -372,6 +372,40 @@ export const api = {
       return res({ dates });
     }
 
+    if (url === '/attendance/overview') {
+      // Cross-reference of attendance (ever showed up at all, i.e. status)
+      // and payment for every enrolled lead — unlike /payments, this
+      // includes "Inscrit" leads too (never attended), since "paid but not
+      // showing up" and "neither paid nor attending" are exactly the
+      // combinations this feeds for the admin-facing Présence overview.
+      let leadsQ = supabase.from('leads').select('id, full_name, phone, vendeur_id, status')
+        .eq('marathon_id', params.marathon_id).in('status', ['Inscrit', 'Participant']);
+      if (params.vendeur_id) leadsQ = leadsQ.eq('vendeur_id', params.vendeur_id);
+      const { data: leads, error: leadsErr } = await leadsQ.order('full_name', { ascending: true });
+      if (leadsErr) throw new Error(leadsErr.message);
+
+      const leadIds = (leads || []).map(l => l.id);
+      let payments = [];
+      if (leadIds.length > 0) {
+        const { data: pay, error: payErr } = await supabase.from('payments').select('lead_id, amount').in('lead_id', leadIds);
+        if (payErr) throw new Error(payErr.message);
+        payments = pay || [];
+      }
+      const paidByLead = {};
+      for (const p of payments) paidByLead[p.lead_id] = (paidByLead[p.lead_id] || 0) + Number(p.amount);
+
+      const { data: vendeurs } = await supabase.from('users').select('id, name').eq('role', 'vendeur');
+      const vMap = Object.fromEntries((vendeurs || []).map(v => [v.id, v.name]));
+
+      const rows = (leads || []).map(l => ({
+        lead_id: l.id, full_name: l.full_name, phone: l.phone,
+        vendeur_id: l.vendeur_id, vendeur_name: vMap[l.vendeur_id] || '',
+        attended: l.status === 'Participant',
+        participation_paid: paidByLead[l.id] || 0
+      }));
+      return res({ rows });
+    }
+
     if (url === '/pedagogie/extra-dates') {
       const { data, error } = await supabase.from('class_extra_dates').select('*')
         .eq('marathon_id', params.marathon_id).order('date', { ascending: true });
