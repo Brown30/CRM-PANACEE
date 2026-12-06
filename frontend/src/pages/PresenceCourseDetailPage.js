@@ -120,21 +120,15 @@ export default function PresenceCourseDetailPage() {
 
   useEffect(() => { loadRoster(); }, [loadRoster]);
 
-  // Changing away from an already-"présent" status is admin-only (undoing a
-  // marked presence shouldn't be a careless tap); setting any status from
-  // absent/absent-avec-motif is open to admins and the Directeur Pédagogique
-  // — everyone else with access to this page (e.g. a plain pedagogia grant)
-  // can only view it. Same rule as before, just generalized to 3 states.
-  const canChangeStatus = (row, newStatus) => {
-    if (row.attendance_status === 'present' && newStatus !== 'present') return isAdmin;
-    return canManagePresence;
-  };
+  // Anyone who can manage presence at all can change it any direction,
+  // including correcting a mistaken "Présent" back to absent — admins and
+  // the Directeur Pédagogique; everyone else with access to this page (e.g.
+  // a plain pedagogia grant) can only view it.
+  const canChangeStatus = () => canManagePresence;
 
   const handleSetStatus = async (row, newStatus, reasonText = '') => {
     if (!canChangeStatus(row, newStatus)) {
-      toast.error(row.attendance_status === 'present'
-        ? 'Seul un admin peut changer une présence déjà marquée'
-        : 'Seul un admin ou le Directeur Pédagogique peut modifier la présence');
+      toast.error('Seul un admin ou le Directeur Pédagogique peut modifier la présence');
       return;
     }
     const previousStatus = row.attendance_status;
@@ -519,7 +513,7 @@ export default function PresenceCourseDetailPage() {
                 {filteredRoster.map(row => {
                   const meta = STATUS_META[row.attendance_status] || STATUS_META.absent;
                   const StatusIcon = meta.icon;
-                  const triggerDisabled = savingId === row.lead_id || (row.attendance_status === 'present' ? !isAdmin : !canManagePresence);
+                  const triggerDisabled = savingId === row.lead_id || !canManagePresence;
                   return (
                     <div
                       key={row.lead_id}
@@ -545,7 +539,7 @@ export default function PresenceCourseDetailPage() {
                             type="button"
                             disabled={triggerDisabled}
                             className={`flex items-center gap-1.5 pl-3 pr-2 py-2 rounded-xl border shrink-0 transition-all disabled:opacity-60 ${meta.badgeClass}`}
-                            title={triggerDisabled ? (row.attendance_status === 'present' ? 'Seul un admin peut changer une présence déjà marquée' : 'Seul un admin ou le Directeur Pédagogique peut modifier la présence') : 'Changer le statut'}
+                            title={triggerDisabled ? 'Seul un admin ou le Directeur Pédagogique peut modifier la présence' : 'Changer le statut'}
                             data-testid={`pedagogie-status-trigger-${row.lead_id}`}
                           >
                             <StatusIcon className="w-4 h-4" />
