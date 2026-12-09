@@ -98,6 +98,9 @@ export default function TasksPage() {
   // { dataUrl, filename } of a generated reminder image awaiting the
   // manager's go-ahead — building it never saves anything by itself.
   const [imagePreview, setImagePreview] = useState(null);
+  // A person's own task shows as a closed box (no title, no content) until
+  // they tap it open — this holds which one is currently open in full.
+  const [openedTask, setOpenedTask] = useState(null);
 
   const fetchData = useCallback(async () => {
     setLoading(true);
@@ -133,14 +136,23 @@ export default function TasksPage() {
     const targetId = searchParams.get('task');
     if (!targetId) return;
     triedLinkScrollRef.current = true;
-    if (tasks.some(t => t.id === targetId)) {
-      setHighlightedTaskId(targetId);
-      setTimeout(() => document.getElementById(`task-${targetId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 100);
-      setTimeout(() => setHighlightedTaskId(null), 4000);
+    const target = tasks.find(t => t.id === targetId);
+    if (target) {
+      // A link to your own task opens it straight away (a closed box has
+      // nothing to scroll to) — a manager's link to someone else's task is
+      // already readable on the card, so it just scrolls/highlights.
+      if (target.assigned_to === user.id) {
+        openTaskDetail(target);
+      } else {
+        setHighlightedTaskId(targetId);
+        setTimeout(() => document.getElementById(`task-${targetId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 100);
+        setTimeout(() => setHighlightedTaskId(null), 4000);
+      }
     } else {
       toast.error("Tâche introuvable ou vous n'y avez pas accès");
     }
     setSearchParams({}, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tasks, loading, searchParams, setSearchParams]);
 
   const togglePerson = (id) => {
@@ -300,6 +312,14 @@ export default function TasksPage() {
     } catch (err) { toast.error(err.message || 'Erreur'); }
   };
 
+  // Tapping a closed box open is the read event now, whether or not there's
+  // a description — the box itself hid the title too, so there's no lighter
+  // "just the description" reveal left to gate this on.
+  const openTaskDetail = (task) => {
+    setOpenedTask(task);
+    handleRevealInstruction(task);
+  };
+
   const handleCopyTaskLink = async (task) => {
     const url = `${window.location.origin}/taches?task=${task.id}`;
     try {
@@ -343,23 +363,41 @@ export default function TasksPage() {
   // Shared card renderer — used for "my" pending tasks, "my" finished tasks,
   // and (for managers) the team-wide pending list, with small per-context
   // tweaks (whose name to show, whether the "Terminé" button makes sense).
-  const renderTaskCard = (t, { showAssignee = false, showDoneButton = false } = {}) => {
+  const renderTaskCard = (t, { showAssignee = false, boxIndex } = {}) => {
     const overdue = isTaskOverdue(t);
     const waitingApproval = t.status === 'completed_pending_approval';
     const done = t.status === 'approved';
-    // The assignee only sees the full instruction after deliberately opening
-    // it — that moment is what "read" means here, and it's the only thing
-    // persisted (read_at). A manager looking at someone else's task always
-    // sees the full text; they wrote it, there's nothing to reveal.
     const isMine = t.assigned_to === user.id;
-    const revealed = !isMine || !!t.read_at;
+    const colorClass = done ? 'bg-emerald-50/60 border-emerald-100' : overdue ? 'bg-red-50 border-red-200' : waitingApproval ? 'bg-amber-50 border-amber-200' : 'bg-white border-slate-200/60';
+    const highlightClass = t.id === highlightedTaskId ? 'ring-2 ring-offset-2 ring-indigo-400' : '';
+
+    // Your own task is a closed box — nothing readable (not even the title)
+    // until you deliberately tap it open, which is the "read" event a
+    // manager can then see. Someone else's task (a manager's view) stays
+    // fully readable right on the card — they wrote it, nothing to hide.
+    if (isMine) {
+      return (
+        <button
+          key={t.id}
+          id={`task-${t.id}`}
+          type="button"
+          onClick={() => openTaskDetail(t)}
+          className={`w-full flex items-center justify-between gap-3 p-4 rounded-2xl border shadow-sm text-left transition-all hover:shadow-md ${colorClass} ${highlightClass}`}
+          data-testid={`task-row-${t.id}`}
+        >
+          <span className="flex items-center gap-2 font-semibold text-slate-600" style={{ fontFamily: "'Outfit', sans-serif" }}>
+            <ListTodo className="w-4 h-4 text-indigo-400 shrink-0" /> Tâche {boxIndex ?? ''}
+          </span>
+          <ChevronDown className="w-4 h-4 text-slate-300 shrink-0 -rotate-90" />
+        </button>
+      );
+    }
+
     return (
       <div
         key={t.id}
         id={`task-${t.id}`}
-        className={`rounded-2xl p-4 shadow-sm border transition-all ${
-          done ? 'bg-emerald-50/60 border-emerald-100' : overdue ? 'bg-red-50 border-red-200' : waitingApproval ? 'bg-amber-50 border-amber-200' : 'bg-white border-slate-200/60'
-        } ${t.id === highlightedTaskId ? 'ring-2 ring-offset-2 ring-indigo-400' : ''}`}
+        className={`rounded-2xl p-4 shadow-sm border transition-all ${colorClass} ${highlightClass}`}
         data-testid={`task-row-${t.id}`}
       >
         <div className="flex items-start justify-between gap-3">
@@ -380,17 +418,7 @@ export default function TasksPage() {
               </span>
             )}
             {t.description ? (
-              revealed ? (
-                <p className="text-sm text-slate-500 mt-1">{t.description}</p>
-              ) : (
-                <button
-                  onClick={() => handleRevealInstruction(t)}
-                  className="mt-1.5 inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-600 bg-indigo-50 px-2.5 py-1.5 rounded-lg hover:bg-indigo-100"
-                  data-testid={`reveal-instruction-btn-${t.id}`}
-                >
-                  <Eye className="w-3.5 h-3.5" /> Voir toute l'instruction
-                </button>
-              )
+              <p className="text-sm text-slate-500 mt-1">{t.description}</p>
             ) : !done ? (
               <p className="text-xs text-slate-400 mt-1 flex items-center gap-1 italic">
                 <MessageCircleQuestion className="w-3 h-3" /> Pas de description — contactez le responsable en cas de doute
@@ -420,21 +448,14 @@ export default function TasksPage() {
               <span className="px-2 py-0.5 rounded-full bg-slate-100">{TASK_STATUS_LABEL[t.status]}</span>
               <span>Ajoutée {relativeTimeFr(t.created_at)}{t.created_by_name ? ` par ${t.created_by_name}` : ''}</span>
               {done && t.approved_completed_at && <span>· Terminée {relativeTimeFr(t.approved_completed_at)}</span>}
-              {!isMine && t.description && (
-                t.read_at ? (
-                  <span className="flex items-center gap-1 text-emerald-600 font-medium"><Eye className="w-3 h-3" /> Lu {relativeTimeFr(t.read_at)}</span>
-                ) : (
-                  <span className="flex items-center gap-1 text-amber-600 font-medium"><EyeOff className="w-3 h-3" /> Pas encore lu</span>
-                )
+              {t.read_at ? (
+                <span className="flex items-center gap-1 text-emerald-600 font-medium"><Eye className="w-3 h-3" /> Lu {relativeTimeFr(t.read_at)}</span>
+              ) : (
+                <span className="flex items-center gap-1 text-amber-600 font-medium"><EyeOff className="w-3 h-3" /> Pas encore lu</span>
               )}
             </div>
           </div>
           <div className="flex flex-col items-end gap-2 shrink-0">
-            {showDoneButton && t.status === 'pending' && (
-              <Button size="sm" className="h-9 text-xs rounded-xl bg-emerald-600 hover:bg-emerald-700" onClick={() => setConfirmingDone(t)} data-testid={`mark-done-btn-${t.id}`}>
-                <CheckCircle2 className="w-3.5 h-3.5 mr-1" /> Terminé
-              </Button>
-            )}
             <div className="flex gap-1">
               <button onClick={() => handleCopyTaskLink(t)} className="text-slate-400 hover:text-indigo-600 p-1.5 rounded-lg hover:bg-slate-100" title="Copier le lien" data-testid={`copy-link-btn-${t.id}`}>
                 <Link2 className="w-3.5 h-3.5" />
@@ -674,11 +695,11 @@ export default function TasksPage() {
                     <ImageDown className="w-3.5 h-3.5 mr-1" /> Image
                   </Button>
                 </div>
-                {g.tasks.map(t => renderTaskCard(t, { showDoneButton: t.assigned_to === user.id }))}
+                {g.tasks.map((t, idx) => renderTaskCard(t, { boxIndex: idx + 1 }))}
               </div>
             ))
           ) : (
-            visiblePending.map(t => renderTaskCard(t, { showDoneButton: true }))
+            visiblePending.map((t, idx) => renderTaskCard(t, { boxIndex: idx + 1 }))
           )}
           {visiblePending.length === 0 && (
             <div className="bg-white rounded-2xl border border-slate-200/60 shadow-sm p-8 text-center">
@@ -693,14 +714,14 @@ export default function TasksPage() {
               <CheckCheck className="w-4 h-4 text-emerald-500" /> Tâches terminées
               <span className="text-xs font-semibold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full">{visibleDone.length}</span>
             </h3>
-            {visibleDone.map(t => renderTaskCard(t, { showAssignee: canManageTasks }))}
+            {visibleDone.map((t, idx) => renderTaskCard(t, { showAssignee: canManageTasks, boxIndex: idx + 1 }))}
           </div>
         )}
 
         {visibleRejected.length > 0 && (
           <div className="space-y-2.5" data-testid="tasks-rejected-list">
             <h3 className="font-semibold text-slate-400 text-sm px-1">Tâches annulées</h3>
-            {visibleRejected.map(t => renderTaskCard(t, { showAssignee: canManageTasks }))}
+            {visibleRejected.map((t, idx) => renderTaskCard(t, { showAssignee: canManageTasks, boxIndex: idx + 1 }))}
           </div>
         )}
 
@@ -872,6 +893,73 @@ export default function TasksPage() {
               </label>
             </div>
           </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Contenu complet d'une tâche — ouvrir cette boîte est l'événement de
+          lecture lui-même, qu'il y ait une description ou non */}
+      <Dialog open={!!openedTask} onOpenChange={(open) => !open && setOpenedTask(null)}>
+        <DialogContent className="max-w-sm rounded-2xl">
+          {openedTask && (
+            <>
+              <DialogHeader>
+                <DialogTitle className="flex items-center gap-2" style={{ fontFamily: "'Outfit', sans-serif" }}>
+                  {openedTask.title}
+                  {openedTask.status === 'approved' && <CheckCheck className="w-4 h-4 text-emerald-600 shrink-0" />}
+                </DialogTitle>
+                <DialogDescription>
+                  <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-xs font-medium">{TASK_STATUS_LABEL[openedTask.status]}</span>
+                </DialogDescription>
+              </DialogHeader>
+              <div className="space-y-3">
+                {openedTask.description ? (
+                  <p className="text-sm text-slate-600">{openedTask.description}</p>
+                ) : (
+                  <p className="text-xs text-slate-400 italic flex items-center gap-1">
+                    <MessageCircleQuestion className="w-3 h-3" /> Pas de description — contactez le responsable en cas de doute
+                  </p>
+                )}
+                {openedTask.due_date && (
+                  <p className={`text-xs flex items-center gap-1 font-medium ${isTaskOverdue(openedTask) ? 'text-red-600' : 'text-slate-500'}`}>
+                    {isTaskOverdue(openedTask) ? <AlertTriangle className="w-3.5 h-3.5" /> : <CalendarClock className="w-3.5 h-3.5" />}
+                    Échéance : {formatDateFr(openedTask.due_date)}{openedTask.due_time && ` à ${openedTask.due_time}`}
+                  </p>
+                )}
+                {(attachmentsByTask[openedTask.id] || []).length > 0 && (
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {attachmentsByTask[openedTask.id].map(a => (
+                      <button
+                        key={a.id}
+                        onClick={() => { const url = getDocumentUrl(a.documents?.storage_path); if (url) window.open(url, '_blank', 'noopener,noreferrer'); }}
+                        className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-700 bg-sky-50 px-2 py-1 rounded-full hover:bg-sky-100 max-w-[200px]"
+                        data-testid={`task-detail-attachment-${a.id}`}
+                      >
+                        <Paperclip className="w-3 h-3 shrink-0" /> <span className="truncate">{a.documents?.name || 'Document'}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <p className="text-xs text-slate-400">Ajoutée {relativeTimeFr(openedTask.created_at)}{openedTask.created_by_name ? ` par ${openedTask.created_by_name}` : ''}</p>
+                <div className="flex gap-2">
+                  <button onClick={() => handleCopyTaskLink(openedTask)} className="flex-1 h-9 text-xs rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50 flex items-center justify-center gap-1.5" data-testid={`copy-link-btn-${openedTask.id}`}>
+                    <Link2 className="w-3.5 h-3.5" /> Copier le lien
+                  </button>
+                  <button onClick={() => { setOpenedTask(null); openAttachDialog(openedTask); }} className="flex-1 h-9 text-xs rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50 flex items-center justify-center gap-1.5" data-testid={`attach-task-btn-${openedTask.id}`}>
+                    <Paperclip className="w-3.5 h-3.5" /> Joindre
+                  </button>
+                </div>
+                {openedTask.status === 'pending' && (
+                  <Button
+                    className="w-full h-11 rounded-xl bg-emerald-600 hover:bg-emerald-700"
+                    onClick={() => { setOpenedTask(null); setConfirmingDone(openedTask); }}
+                    data-testid={`mark-done-btn-${openedTask.id}`}
+                  >
+                    <CheckCircle2 className="w-4 h-4 mr-1.5" /> Marquer terminé
+                  </Button>
+                )}
+              </div>
+            </>
+          )}
         </DialogContent>
       </Dialog>
 
