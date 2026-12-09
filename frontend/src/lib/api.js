@@ -347,6 +347,20 @@ export const api = {
         .eq('marathon_id', params.marathon_id).eq('date', params.date);
       if (attErr) throw new Error(attErr.message);
       const attMap = Object.fromEntries((att || []).map(a => [a.lead_id, a]));
+
+      // Lets Pédagogie's Présence show payment status right next to
+      // attendance, instead of someone having to cross-reference the
+      // Paiements page separately for the same people.
+      const leadIds = (leads || []).map(l => l.id);
+      let payments = [];
+      if (leadIds.length > 0) {
+        const { data: pay, error: payErr } = await supabase.from('payments').select('lead_id, amount').in('lead_id', leadIds);
+        if (payErr) throw new Error(payErr.message);
+        payments = pay || [];
+      }
+      const paidByLead = {};
+      for (const p of payments) paidByLead[p.lead_id] = (paidByLead[p.lead_id] || 0) + Number(p.amount);
+
       const roster = (leads || []).map(l => {
         const a = attMap[l.id];
         const present = a?.present ?? null;
@@ -359,7 +373,8 @@ export const api = {
           lead_id: l.id, full_name: l.full_name, phone: l.phone, status: l.status,
           present,
           attendance_status,
-          attendance_reason: a?.status === 'absent_motif' ? (a?.reason || '') : ''
+          attendance_reason: a?.status === 'absent_motif' ? (a?.reason || '') : '',
+          participation_paid: paidByLead[l.id] || 0
         };
       });
       return res({ roster });

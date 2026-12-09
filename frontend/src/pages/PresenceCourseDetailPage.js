@@ -7,10 +7,17 @@ import { Label } from '@/components/ui/label';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { ArrowLeft, GraduationCap, Calendar, Phone, Check, X, Plus, ClipboardList, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, UserPlus, Search, AlertTriangle, AlertCircle } from 'lucide-react';
+import { ArrowLeft, GraduationCap, Calendar, Phone, Check, X, Plus, ClipboardList, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, UserPlus, Search, AlertTriangle, AlertCircle, Download, Wallet, CheckCircle2, CircleDotDashed, CircleDashed } from 'lucide-react';
 import { toast } from 'sonner';
 import { formatDateFr, todayStr, formatAmount } from '@/lib/finance';
 import { weekendDatesBetween, dayLabel } from '@/lib/pedagogie';
+import { buildInscritosListPdf, buildInscritosListCsv, downloadCsvFile } from '@/lib/inscritosExport';
+import { slugifyFileName } from '@/lib/certificate';
+
+const PAYMENT_LABEL = { complete: 'Payé intégralement', partial: 'Payé partiellement', none: 'Rien payé' };
+const PAYMENT_BADGE_CLASS = {
+  complete: 'bg-emerald-100 text-emerald-700', partial: 'bg-amber-100 text-amber-700', none: 'bg-red-100 text-red-600'
+};
 
 // The 3 states a session's attendance can be in for one participant —
 // "absent" is the default, matching how an unmarked lead already reads.
@@ -34,6 +41,9 @@ export default function PresenceCourseDetailPage() {
   const [rosterLoading, setRosterLoading] = useState(false);
   const [savingId, setSavingId] = useState(null);
   const [rosterStatusFilter, setRosterStatusFilter] = useState('all');
+  const [paymentStatusFilter, setPaymentStatusFilter] = useState('all');
+  const [showExportDialog, setShowExportDialog] = useState(false);
+  const [exportFormat, setExportFormat] = useState('pdf');
   const [openRowId, setOpenRowId] = useState(null);
   // The row currently prompting for a reason — "absent avec motif" needs one
   // typed in before it can save, unlike the other two options.
@@ -83,10 +93,25 @@ export default function PresenceCourseDetailPage() {
     return inscritLeads.filter(l => l.full_name?.toLowerCase().includes(q) || l.phone?.includes(q));
   }, [inscritLeads, participantSearch]);
 
+  // Same rule already used on the Paiements page: "complete" only means
+  // anything once a participation fee is configured for the course.
+  const getPaymentStatus = useCallback((row) => {
+    if (row.participation_paid <= 0) return 'none';
+    if (marathon?.participation_fee > 0 && row.participation_paid >= marathon.participation_fee) return 'complete';
+    return 'partial';
+  }, [marathon]);
+
   const filteredRoster = useMemo(
-    () => roster.filter(r => rosterStatusFilter === 'all' || r.attendance_status === rosterStatusFilter),
-    [roster, rosterStatusFilter]
+    () => roster
+      .filter(r => rosterStatusFilter === 'all' || r.attendance_status === rosterStatusFilter)
+      .filter(r => !isAdmin || paymentStatusFilter === 'all' || getPaymentStatus(r) === paymentStatusFilter),
+    [roster, rosterStatusFilter, paymentStatusFilter, isAdmin, getPaymentStatus]
   );
+
+  const paymentCounts = useMemo(() => roster.reduce((acc, r) => {
+    acc[getPaymentStatus(r)]++;
+    return acc;
+  }, { complete: 0, partial: 0, none: 0 }), [roster, getPaymentStatus]);
 
   const sessions = useMemo(() => {
     if (!marathon) return [];
@@ -168,6 +193,33 @@ export default function PresenceCourseDetailPage() {
     await handleSetStatus(reasonDialogRow, 'absent_motif', reasonDraft.trim());
     setSavingReason(false);
     setReasonDialogRow(null);
+  };
+
+  const handleExportRoster = () => {
+    const rows = filteredRoster.map(r => ({
+      full_name: r.full_name,
+      phone: r.phone,
+      attendance_label: STATUS_META[r.attendance_status]?.label || r.attendance_status,
+      payment_label: PAYMENT_LABEL[getPaymentStatus(r)]
+    }));
+    const columns = [
+      { key: 'full_name', label: 'Nom complet', width: 180 },
+      { key: 'phone', label: 'Téléphone', width: 120 },
+      { key: 'attendance_label', label: 'Présence', width: 140 },
+      { key: 'payment_label', label: 'Paiement', width: 140 },
+    ];
+    const filenameBase = `Presence_Paiement_${slugifyFileName(marathon.name)}_${selectedDate}`;
+    if (exportFormat === 'csv') {
+      downloadCsvFile(buildInscritosListCsv({ rows, columns }), `${filenameBase}.csv`);
+    } else {
+      const pdf = buildInscritosListPdf({
+        title: 'Présence et paiement',
+        subtitle: `${marathon.name} (${marathon.formation}) — ${formatDateFr(selectedDate)}`,
+        rows, columns
+      });
+      pdf.save(`${filenameBase}.pdf`);
+    }
+    setShowExportDialog(false);
   };
 
   // Inscrit -> Participant is still a deliberate, explicit action (not an
@@ -483,7 +535,7 @@ export default function PresenceCourseDetailPage() {
         <>
           <div className="flex items-center justify-between gap-3 flex-wrap">
             <p className="text-sm text-slate-500">{presentCount}/{roster.length} présent(s) le {formatDateFr(selectedDate)}</p>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <Select value={rosterStatusFilter} onValueChange={setRosterStatusFilter}>
                 <SelectTrigger className="h-8 text-xs rounded-lg w-[170px]" data-testid="pedagogie-presence-filter">
                   <SelectValue />
@@ -495,6 +547,24 @@ export default function PresenceCourseDetailPage() {
                   <SelectItem value="absent_motif">Absent avec motif</SelectItem>
                 </SelectContent>
               </Select>
+              {isAdmin && (
+                <Select value={paymentStatusFilter} onValueChange={setPaymentStatusFilter}>
+                  <SelectTrigger className="h-8 text-xs rounded-lg w-[170px]" data-testid="pedagogie-payment-filter">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">Paiement : tous</SelectItem>
+                    <SelectItem value="complete">Payé intégralement</SelectItem>
+                    <SelectItem value="partial">Payé partiellement</SelectItem>
+                    <SelectItem value="none">Rien payé</SelectItem>
+                  </SelectContent>
+                </Select>
+              )}
+              {isAdmin && (
+                <Button variant="outline" size="sm" className="h-8 text-xs rounded-lg flex items-center gap-1.5 shrink-0" onClick={() => setShowExportDialog(true)} data-testid="pedagogie-export-btn">
+                  <Download className="w-3.5 h-3.5" /> Exporter
+                </Button>
+              )}
               {canManagePresence && (
                 <Button variant="outline" size="sm" className="h-8 text-xs rounded-lg flex items-center gap-1.5 shrink-0" onClick={openAddParticipant} data-testid="pedagogie-open-add-participant">
                   <UserPlus className="w-3.5 h-3.5" /> Ajouter des participants
@@ -502,6 +572,23 @@ export default function PresenceCourseDetailPage() {
               )}
             </div>
           </div>
+
+          {isAdmin && (
+            <div className="grid grid-cols-3 gap-2" data-testid="pedagogie-payment-summary">
+              <div className="bg-white rounded-xl border border-slate-200/60 p-3">
+                <div className="flex items-center gap-1.5 text-emerald-500"><CheckCircle2 className="w-3.5 h-3.5" /><p className="text-xs">Payé intégral.</p></div>
+                <p className="text-xl font-bold text-emerald-600 mt-1">{paymentCounts.complete}</p>
+              </div>
+              <div className="bg-white rounded-xl border border-slate-200/60 p-3">
+                <div className="flex items-center gap-1.5 text-amber-500"><CircleDotDashed className="w-3.5 h-3.5" /><p className="text-xs">Payé partiel.</p></div>
+                <p className="text-xl font-bold text-amber-600 mt-1">{paymentCounts.partial}</p>
+              </div>
+              <div className="bg-white rounded-xl border border-slate-200/60 p-3">
+                <div className="flex items-center gap-1.5 text-red-400"><CircleDashed className="w-3.5 h-3.5" /><p className="text-xs">Rien payé</p></div>
+                <p className="text-xl font-bold text-red-500 mt-1">{paymentCounts.none}</p>
+              </div>
+            </div>
+          )}
 
           <div className="space-y-2">
             {rosterLoading ? (
@@ -531,6 +618,11 @@ export default function PresenceCourseDetailPage() {
                         </span>
                         {row.attendance_status === 'absent_motif' && row.attendance_reason && (
                           <p className="text-xs text-amber-700 mt-1 italic">"{row.attendance_reason}"</p>
+                        )}
+                        {isAdmin && (
+                          <span className={`inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full mt-1.5 ${PAYMENT_BADGE_CLASS[getPaymentStatus(row)]}`} data-testid={`pedagogie-payment-badge-${row.lead_id}`}>
+                            <Wallet className="w-3 h-3" /> {formatAmount(row.participation_paid)}{marathon.participation_fee > 0 && <> / {formatAmount(marathon.participation_fee)}</>} HTG
+                          </span>
                         )}
                       </div>
                       <Popover open={openRowId === row.lead_id} onOpenChange={(open) => setOpenRowId(open ? row.lead_id : null)}>
@@ -659,6 +751,43 @@ export default function PresenceCourseDetailPage() {
             )}
           </div>
           <Button type="button" variant="outline" className="w-full h-11 rounded-xl" onClick={() => setShowAddParticipant(false)}>Fermer</Button>
+        </DialogContent>
+      </Dialog>
+
+      {/* Export de la liste filtrée (présence + paiement) */}
+      <Dialog open={showExportDialog} onOpenChange={setShowExportDialog}>
+        <DialogContent className="max-w-sm rounded-2xl">
+          <DialogHeader>
+            <DialogTitle style={{ fontFamily: "'Outfit', sans-serif" }}>Exporter la liste</DialogTitle>
+            <DialogDescription>Exporte exactement la liste filtrée ci-dessus ({filteredRoster.length} résultat(s))</DialogDescription>
+          </DialogHeader>
+          <div>
+            <Label className="text-xs font-semibold text-slate-500 mb-1.5 block">Format</Label>
+            <div className="flex gap-2">
+              <Button
+                type="button"
+                variant={exportFormat === 'pdf' ? 'default' : 'outline'}
+                className={`flex-1 h-9 rounded-lg ${exportFormat === 'pdf' ? 'btn-primary' : ''}`}
+                onClick={() => setExportFormat('pdf')}
+                data-testid="pedagogie-export-format-pdf"
+              >
+                PDF
+              </Button>
+              <Button
+                type="button"
+                variant={exportFormat === 'csv' ? 'default' : 'outline'}
+                className={`flex-1 h-9 rounded-lg ${exportFormat === 'csv' ? 'btn-primary' : ''}`}
+                onClick={() => setExportFormat('csv')}
+                data-testid="pedagogie-export-format-csv"
+              >
+                CSV
+              </Button>
+            </div>
+          </div>
+          <div className="flex gap-3 pt-2">
+            <Button type="button" variant="outline" className="flex-1 h-12 rounded-xl" onClick={() => setShowExportDialog(false)}>Annuler</Button>
+            <Button type="button" className="btn-primary flex-1" onClick={handleExportRoster} data-testid="pedagogie-export-confirm">Exporter</Button>
+          </div>
         </DialogContent>
       </Dialog>
 
