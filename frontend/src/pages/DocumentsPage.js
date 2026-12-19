@@ -114,6 +114,7 @@ export default function DocumentsPage() {
         note: uploadForm.note.trim() || null,
         uploaded_by: user.id,
         uploaded_by_name: user.name,
+        scope: 'library',
       });
       toast.success('Document ajouté');
       closeUploadDialog();
