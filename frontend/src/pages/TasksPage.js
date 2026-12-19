@@ -88,6 +88,13 @@ export default function TasksPage() {
   // later refetches (editing, approving...) never re-trigger the scroll.
   const [highlightedTaskId, setHighlightedTaskId] = useState(null);
   const triedLinkScrollRef = useRef(false);
+  // Lets a manager jump straight to one person instead of scrolling past
+  // everyone else's tasks to find theirs.
+  const [personSearch, setPersonSearch] = useState('');
+  // Which status section(s) to show — 'all' keeps today's behavior
+  // (everything stacked), picking one hides the rest so a manager doesn't
+  // have to scroll past sections they're not interested in right now.
+  const [statusFilter, setStatusFilter] = useState('all');
   // Attaching a document to a task — pulls from the shared Documents module
   // instead of duplicating storage, and lets the person upload a brand new
   // file straight from here too.
@@ -193,6 +200,11 @@ export default function TasksPage() {
     const sorted = [...users].sort((a, b) => a.name.localeCompare(b.name));
     return Object.fromEntries(sorted.map((u, i) => [u.id, TAG_PALETTE[i % TAG_PALETTE.length]]));
   }, [users]);
+
+  const filteredPopoverUsers = useMemo(() => {
+    const q = personSearch.trim().toLowerCase();
+    return !q ? users : users.filter(u => u.name.toLowerCase().includes(q));
+  }, [users, personSearch]);
 
   const attachmentsByTask = useMemo(() => {
     const map = {};
@@ -632,15 +644,24 @@ export default function TasksPage() {
                   <Users className="w-4 h-4 text-indigo-500" /> Filtrer par personne
                 </span>
                 <span className="flex items-center gap-1.5">
-                  <span className="text-xs font-semibold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full">
-                    {selectedIds?.size === users.length ? 'Tous' : `${selectedIds?.size || 0}/${users.length}`}
+                  <span className="text-xs font-semibold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full max-w-[140px] truncate">
+                    {selectedIds?.size === users.length ? 'Tous' : selectedIds?.size === 1 ? userName([...selectedIds][0]) : `${selectedIds?.size || 0}/${users.length}`}
                   </span>
                   <ChevronDown className="w-4 h-4 text-slate-400" />
                 </span>
               </button>
             </PopoverTrigger>
             <PopoverContent className="w-80 p-0 rounded-2xl overflow-hidden" align="start" data-testid="tasks-people-filter-popover">
-              <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100">
+              <div className="p-2.5 border-b border-slate-100">
+                <Input
+                  value={personSearch}
+                  onChange={e => setPersonSearch(e.target.value)}
+                  placeholder="Rechercher une personne..."
+                  className="input-field h-9 text-sm"
+                  data-testid="tasks-people-filter-search"
+                />
+              </div>
+              <div className="flex items-center justify-between px-4 py-2.5 border-b border-slate-100">
                 <p className="text-xs font-semibold text-slate-500">{selectedIds?.size || 0} sur {users.length} sélectionné(s)</p>
                 <button
                   onClick={() => setSelectedIds(selectedIds?.size === users.length ? new Set() : new Set(users.map(u => u.id)))}
@@ -651,26 +672,59 @@ export default function TasksPage() {
               </div>
               <ScrollArea className="max-h-72">
                 <div className="p-1.5">
-                  {users.map(u => {
+                  {filteredPopoverUsers.map(u => {
                     const checked = !!selectedIds?.has(u.id);
                     const color = tagColorByUserId[u.id] || TAG_PALETTE[TAG_PALETTE.length - 1];
                     return (
-                      <button
+                      <div
                         key={u.id}
-                        onClick={() => togglePerson(u.id)}
-                        data-testid={`tasks-filter-${u.id}`}
-                        className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-left transition-colors ${checked ? 'bg-indigo-50/70' : 'hover:bg-slate-50'}`}
+                        className={`w-full flex items-center gap-2 pl-3 pr-1.5 py-1.5 rounded-xl transition-colors ${checked ? 'bg-indigo-50/70' : 'hover:bg-slate-50'}`}
                       >
-                        <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: color.text }} />
-                        <span className={`flex-1 text-sm ${checked ? 'text-slate-800 font-medium' : 'text-slate-500'}`}>{u.name}</span>
+                        <button onClick={() => togglePerson(u.id)} className="flex-1 flex items-center gap-3 py-1 text-left" data-testid={`tasks-filter-${u.id}`}>
+                          <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: color.text }} />
+                          <span className={`flex-1 text-sm ${checked ? 'text-slate-800 font-medium' : 'text-slate-500'}`}>{u.name}</span>
+                        </button>
+                        <button
+                          onClick={() => setSelectedIds(new Set([u.id]))}
+                          className="text-[11px] font-semibold text-indigo-500 hover:text-indigo-700 px-1.5 py-1 shrink-0"
+                          title="Voir seulement cette personne"
+                          data-testid={`tasks-filter-only-${u.id}`}
+                        >
+                          Seul
+                        </button>
                         <Checkbox checked={checked} onCheckedChange={() => togglePerson(u.id)} />
-                      </button>
+                      </div>
                     );
                   })}
+                  {filteredPopoverUsers.length === 0 && (
+                    <p className="text-xs text-slate-400 text-center py-4">Aucune personne trouvée</p>
+                  )}
                 </div>
               </ScrollArea>
             </PopoverContent>
           </Popover>
+        )}
+
+        {canManageTasks && (
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5" data-testid="tasks-status-filter">
+            {[
+              { key: 'all', label: 'Tout' },
+              { key: 'pending', label: 'En attente', count: visiblePending.length },
+              { key: 'done', label: 'Terminées', count: visibleDone.length },
+              { key: 'rejected', label: 'Annulées', count: visibleRejected.length },
+            ].map(opt => (
+              <button
+                key={opt.key}
+                onClick={() => setStatusFilter(opt.key)}
+                data-testid={`tasks-status-filter-${opt.key}`}
+                className={`text-xs font-semibold px-3 py-1.5 rounded-full shrink-0 transition-colors ${
+                  statusFilter === opt.key ? 'bg-indigo-600 text-white' : 'bg-white border border-slate-200/60 text-slate-500 hover:border-indigo-200'
+                }`}
+              >
+                {opt.label}{opt.count !== undefined ? ` (${opt.count})` : ''}
+              </button>
+            ))}
+          </div>
         )}
 
         <div className="bg-white rounded-2xl border border-slate-200/60 shadow-sm p-4" data-testid="weekly-report">
@@ -697,6 +751,7 @@ export default function TasksPage() {
           </div>
         </div>
 
+        {(statusFilter === 'all' || statusFilter === 'pending') && (
         <div className="space-y-2.5" data-testid="tasks-pending-list">
           <h3 className="font-semibold text-slate-800 text-sm px-1 flex items-center gap-1.5" style={{ fontFamily: "'Outfit', sans-serif" }}>
             <ListTodo className="w-4 h-4 text-indigo-500" /> {canManageTasks ? 'Tâches en attente' : 'Mes tâches en attente'}
@@ -735,21 +790,32 @@ export default function TasksPage() {
             </div>
           )}
         </div>
+        )}
 
-        {visibleDone.length > 0 && (
+        {(statusFilter === 'all' || statusFilter === 'done') && (visibleDone.length > 0 || statusFilter === 'done') && (
           <div className="space-y-2.5" data-testid="tasks-done-list">
             <h3 className="font-semibold text-slate-800 text-sm px-1 flex items-center gap-1.5" style={{ fontFamily: "'Outfit', sans-serif" }}>
               <CheckCheck className="w-4 h-4 text-emerald-500" /> Tâches terminées
               <span className="text-xs font-semibold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full">{visibleDone.length}</span>
             </h3>
             {visibleDone.map((t, idx) => renderTaskCard(t, { showAssignee: canManageTasks, boxIndex: idx + 1 }))}
+            {visibleDone.length === 0 && (
+              <div className="bg-white rounded-2xl border border-slate-200/60 shadow-sm p-8 text-center">
+                <p className="text-sm text-slate-400">Aucune tâche terminée</p>
+              </div>
+            )}
           </div>
         )}
 
-        {visibleRejected.length > 0 && (
+        {(statusFilter === 'all' || statusFilter === 'rejected') && (visibleRejected.length > 0 || statusFilter === 'rejected') && (
           <div className="space-y-2.5" data-testid="tasks-rejected-list">
             <h3 className="font-semibold text-slate-400 text-sm px-1">Tâches annulées</h3>
             {visibleRejected.map((t, idx) => renderTaskCard(t, { showAssignee: canManageTasks, boxIndex: idx + 1 }))}
+            {visibleRejected.length === 0 && (
+              <div className="bg-white rounded-2xl border border-slate-200/60 shadow-sm p-8 text-center">
+                <p className="text-sm text-slate-400">Aucune tâche annulée</p>
+              </div>
+            )}
           </div>
         )}
 
