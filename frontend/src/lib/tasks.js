@@ -70,13 +70,15 @@ export function relativeTimeFr(iso, now = new Date()) {
   return `il y a ${mo} mois`;
 }
 
-// Monday 00:00 to Sunday 23:59:59 containing `now`.
-function getWeekRange(now = new Date()) {
+// Monday 00:00 to Sunday 23:59:59 containing `now`, shifted by `offsetWeeks`
+// whole weeks (negative = earlier, positive = later) — lets the report and
+// the task list both look at a week other than the current one.
+export function getWeekRange(now = new Date(), offsetWeeks = 0) {
   const day = now.getDay();
   const diffToMonday = (day === 0 ? -6 : 1) - day;
   const start = new Date(now);
   start.setHours(0, 0, 0, 0);
-  start.setDate(now.getDate() + diffToMonday);
+  start.setDate(now.getDate() + diffToMonday + offsetWeeks * 7);
   const end = new Date(start);
   end.setDate(start.getDate() + 6);
   end.setHours(23, 59, 59, 999);
@@ -87,8 +89,8 @@ function getWeekRange(now = new Date()) {
 // answer "how did this week go" in plain counts: scoped to whatever tasks
 // were due this week, for whichever person(s) the caller already filtered
 // `tasks` down to (one person, several, or the whole team).
-export function computeWeeklyReport(tasks, now = new Date()) {
-  const { start, end } = getWeekRange(now);
+export function computeWeeklyReport(tasks, now = new Date(), offsetWeeks = 0) {
+  const { start, end } = getWeekRange(now, offsetWeeks);
   const inWeek = (tasks || []).filter(t => {
     if (!t.due_date) return false;
     const d = new Date(t.due_date);

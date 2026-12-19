@@ -17,13 +17,13 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import {
   ArrowLeft, LogOut, Plus, CheckCircle2, Clock, AlertTriangle, Users, Gauge,
   CalendarClock, MessageCircleQuestion, ShieldCheck, ImageDown, ListTodo, CheckCheck, BarChart3,
-  ChevronDown, Pencil, Trash2, Paperclip, X, Upload, FolderOpen, Eye, EyeOff, Link2
+  ChevronDown, ChevronLeft, ChevronRight, Pencil, Trash2, Paperclip, X, Upload, FolderOpen, Eye, EyeOff, Link2
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { formatDateFr } from '@/lib/finance';
 import {
-  computeProductivityScore, getProductivityTier, isTaskOverdue, TASK_STATUS_LABEL, relativeTimeFr,
-  computeWeeklyReport
+  computeProductivityScore, getProductivityTier, isTaskOverdue, wasCompletedOnTime, TASK_STATUS_LABEL,
+  relativeTimeFr, computeWeeklyReport, getWeekRange
 } from '@/lib/tasks';
 import { buildTaskListReminderImage } from '@/lib/taskReminderImage';
 import { shareOrDownloadDataUrl } from '@/lib/paymentsTableExport';
@@ -95,6 +95,14 @@ export default function TasksPage() {
   // (everything stacked), picking one hides the rest so a manager doesn't
   // have to scroll past sections they're not interested in right now.
   const [statusFilter, setStatusFilter] = useState('all');
+  // Which week the "Rapport" above refers to — 0 is the current week,
+  // navigated with the ‹ › arrows. Purely a display/report concern until
+  // weekFilterOn is turned on.
+  const [weekOffset, setWeekOffset] = useState(0);
+  // Whether the task lists below are actually restricted to that week (by
+  // due date) — off by default so browsing the full list still works
+  // exactly as before; tapping a report number turns it on.
+  const [weekFilterOn, setWeekFilterOn] = useState(false);
   // Attaching a document to a task — pulls from the shared Documents module
   // instead of duplicating storage, and lets the person upload a brand new
   // file straight from here too.
@@ -535,15 +543,35 @@ export default function TasksPage() {
     ? tasks.filter(t => selectedIds?.has(t.assigned_to))
     : myTasks;
 
+  const weekRange = getWeekRange(new Date(), weekOffset);
+  const weekLabel = `${weekRange.start.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })} – ${weekRange.end.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}`;
+
+  // Only actually restricts the lists once the manager opts in (manually or
+  // by tapping a report number) — otherwise behaves exactly as before.
+  const weekScopedTasks = weekFilterOn
+    ? visibleTasks.filter(t => t.due_date && new Date(t.due_date) >= weekRange.start && new Date(t.due_date) <= weekRange.end)
+    : visibleTasks;
+
   // Separate, clearly-labeled places for pending vs. finished — a task
   // approved (or rejected) moves itself out of "En attente" automatically,
   // nothing to reconcile by hand.
-  const visiblePending = visibleTasks.filter(t => t.status === 'pending' || t.status === 'completed_pending_approval')
+  const visiblePending = weekScopedTasks.filter(t => t.status === 'pending' || t.status === 'completed_pending_approval')
     .sort((a, b) => (a.due_date || '9999') < (b.due_date || '9999') ? -1 : 1);
-  const visibleDone = visibleTasks.filter(t => t.status === 'approved');
-  const visibleRejected = visibleTasks.filter(t => t.status === 'rejected');
+  const visibleDone = weekScopedTasks.filter(t => t.status === 'approved');
+  const visibleRejected = weekScopedTasks.filter(t => t.status === 'rejected');
+  // "En retard" mixes two different statuses (still pending past due, or
+  // approved but completed after the deadline) — shown as one combined
+  // list rather than split across the pending/done sections above.
+  const lateTasks = [
+    ...weekScopedTasks.filter(t => isTaskOverdue(t)),
+    ...weekScopedTasks.filter(t => t.status === 'approved' && !wasCompletedOnTime(t)),
+  ].sort((a, b) => (a.due_date || '9999') < (b.due_date || '9999') ? -1 : 1);
 
-  const weeklyReport = computeWeeklyReport(visibleTasks);
+  const weeklyReport = computeWeeklyReport(visibleTasks, new Date(), weekOffset);
+
+  // A tap on one of the report numbers both jumps to that filter and turns
+  // on the week restriction, so the list shown matches the number exactly.
+  const goToReportFilter = (filter) => { setWeekFilterOn(true); setStatusFilter(filter); };
 
   // One group per person, each with its own "download the whole list as one
   // image" button — not one image per task, which would just spam whoever
@@ -711,6 +739,7 @@ export default function TasksPage() {
               { key: 'all', label: 'Tout' },
               { key: 'pending', label: 'En attente', count: visiblePending.length },
               { key: 'done', label: 'Terminées', count: visibleDone.length },
+              { key: 'late', label: 'En retard', count: lateTasks.length },
               { key: 'rejected', label: 'Annulées', count: visibleRejected.length },
             ].map(opt => (
               <button
@@ -728,28 +757,68 @@ export default function TasksPage() {
         )}
 
         <div className="bg-white rounded-2xl border border-slate-200/60 shadow-sm p-4" data-testid="weekly-report">
-          <h3 className="font-semibold text-slate-800 text-sm flex items-center gap-1.5 mb-3" style={{ fontFamily: "'Outfit', sans-serif" }}>
-            <BarChart3 className="w-4 h-4 text-indigo-500" /> Rapport — cette semaine
-          </h3>
-          <div className="grid grid-cols-4 gap-2 text-center">
-            <div>
-              <p className="text-xl font-bold text-slate-800" style={{ fontFamily: "'Outfit', sans-serif" }}>{weeklyReport.total}</p>
-              <p className="text-[11px] text-slate-400 mt-0.5">Total</p>
-            </div>
-            <div>
-              <p className="text-xl font-bold text-emerald-600" style={{ fontFamily: "'Outfit', sans-serif" }}>{weeklyReport.completed}</p>
-              <p className="text-[11px] text-slate-400 mt-0.5">Terminées</p>
-            </div>
-            <div>
-              <p className="text-xl font-bold text-red-500" style={{ fontFamily: "'Outfit', sans-serif" }}>{weeklyReport.completedLate + weeklyReport.overduePending}</p>
-              <p className="text-[11px] text-slate-400 mt-0.5">En retard</p>
-            </div>
-            <div>
-              <p className="text-xl font-bold text-amber-500" style={{ fontFamily: "'Outfit', sans-serif" }}>{weeklyReport.pending}</p>
-              <p className="text-[11px] text-slate-400 mt-0.5">En attente</p>
+          <div className="flex items-center justify-between mb-3">
+            <h3 className="font-semibold text-slate-800 text-sm flex items-center gap-1.5" style={{ fontFamily: "'Outfit', sans-serif" }}>
+              <BarChart3 className="w-4 h-4 text-indigo-500" /> Rapport
+            </h3>
+            <div className="flex items-center gap-0.5">
+              <button onClick={() => setWeekOffset(o => o - 1)} className="p-1 rounded-lg hover:bg-slate-100 text-slate-400" data-testid="week-prev-btn">
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <span className="text-xs font-medium text-slate-500 min-w-[90px] text-center">{weekLabel}</span>
+              <button onClick={() => setWeekOffset(o => o + 1)} className="p-1 rounded-lg hover:bg-slate-100 text-slate-400" data-testid="week-next-btn">
+                <ChevronRight className="w-4 h-4" />
+              </button>
             </div>
           </div>
+          <div className="grid grid-cols-4 gap-2 text-center">
+            <button onClick={() => goToReportFilter('all')} className="rounded-xl py-1 hover:bg-slate-50 transition-colors" data-testid="report-tile-total">
+              <p className="text-xl font-bold text-slate-800" style={{ fontFamily: "'Outfit', sans-serif" }}>{weeklyReport.total}</p>
+              <p className="text-[11px] text-slate-400 mt-0.5">Total</p>
+            </button>
+            <button onClick={() => goToReportFilter('done')} className="rounded-xl py-1 hover:bg-slate-50 transition-colors" data-testid="report-tile-done">
+              <p className="text-xl font-bold text-emerald-600" style={{ fontFamily: "'Outfit', sans-serif" }}>{weeklyReport.completed}</p>
+              <p className="text-[11px] text-slate-400 mt-0.5">Terminées</p>
+            </button>
+            <button onClick={() => goToReportFilter('late')} className="rounded-xl py-1 hover:bg-slate-50 transition-colors" data-testid="report-tile-late">
+              <p className="text-xl font-bold text-red-500" style={{ fontFamily: "'Outfit', sans-serif" }}>{weeklyReport.completedLate + weeklyReport.overduePending}</p>
+              <p className="text-[11px] text-slate-400 mt-0.5">En retard</p>
+            </button>
+            <button onClick={() => goToReportFilter('pending')} className="rounded-xl py-1 hover:bg-slate-50 transition-colors" data-testid="report-tile-pending">
+              <p className="text-xl font-bold text-amber-500" style={{ fontFamily: "'Outfit', sans-serif" }}>{weeklyReport.pending}</p>
+              <p className="text-[11px] text-slate-400 mt-0.5">En attente</p>
+            </button>
+          </div>
+          <div className="flex items-center gap-2 mt-3 pt-3 border-t border-slate-100">
+            <button
+              onClick={() => setWeekFilterOn(v => !v)}
+              className={`text-[11px] font-semibold px-2.5 py-1 rounded-full transition-colors ${weekFilterOn ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-500 hover:bg-slate-200'}`}
+              data-testid="week-filter-toggle"
+            >
+              {weekFilterOn ? `Liste filtrée · ${weekLabel}` : 'Filtrer la liste sur cette semaine'}
+            </button>
+            {weekOffset !== 0 && (
+              <button onClick={() => setWeekOffset(0)} className="text-[11px] font-medium text-indigo-600 hover:text-indigo-800" data-testid="week-reset-btn">
+                Revenir à cette semaine
+              </button>
+            )}
+          </div>
         </div>
+
+        {statusFilter === 'late' && (
+          <div className="space-y-2.5" data-testid="tasks-late-list">
+            <h3 className="font-semibold text-slate-800 text-sm px-1 flex items-center gap-1.5" style={{ fontFamily: "'Outfit', sans-serif" }}>
+              <AlertTriangle className="w-4 h-4 text-red-500" /> Tâches en retard
+              <span className="text-xs font-semibold text-red-600 bg-red-50 px-2 py-0.5 rounded-full">{lateTasks.length}</span>
+            </h3>
+            {lateTasks.map((t, idx) => renderTaskCard(t, { showAssignee: canManageTasks, boxIndex: idx + 1 }))}
+            {lateTasks.length === 0 && (
+              <div className="bg-white rounded-2xl border border-slate-200/60 shadow-sm p-8 text-center">
+                <p className="text-sm text-slate-400">Aucune tâche en retard</p>
+              </div>
+            )}
+          </div>
+        )}
 
         {(statusFilter === 'all' || statusFilter === 'pending') && (
         <div className="space-y-2.5" data-testid="tasks-pending-list">
