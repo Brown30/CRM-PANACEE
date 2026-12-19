@@ -22,6 +22,7 @@ import { toast } from 'sonner';
 import { relativeTimeFr } from '@/lib/tasks';
 import { DOCUMENT_CATEGORIES, MAX_FILE_SIZE_BYTES, formatFileSize, fileKind } from '@/lib/documents';
 import { uploadDocumentFile, getDocumentUrl } from '@/lib/documentsStorage';
+import DocumentViewerDialog from '@/components/DocumentViewerDialog';
 
 const EMPTY_UPLOAD = { file: null, name: '', category: DOCUMENT_CATEGORIES[0], note: '' };
 
@@ -33,10 +34,11 @@ const FILE_ICON_COLOR = {
 
 export default function DocumentsPage() {
   const navigate = useNavigate();
-  const { api, user, logout, isAdmin, markDocumentSharesSeen } = useAuth();
+  const { api, user, logout, isAdmin, canManageTasks, markDocumentSharesSeen } = useAuth();
   const [documents, setDocuments] = useState([]);
   const [shares, setShares] = useState([]);
   const [users, setUsers] = useState([]);
+  const [viewingDoc, setViewingDoc] = useState(null);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
@@ -55,23 +57,23 @@ export default function DocumentsPage() {
   const fetchData = useCallback(async () => {
     setLoading(true);
     try {
+      // The admin library (upload + "Tous les documents") is manager-only —
+      // a regular employee or the Directeur Pédagogique only ever sees
+      // what's been shared with them, never the whole pool.
       const [docsRes, sharesRes, usersRes] = await Promise.all([
-        api.get('/documents'),
+        canManageTasks ? api.get('/documents') : Promise.resolve({ data: { documents: [] } }),
         api.get('/document-shares', { params: { shared_with: user.id } }),
-        api.get('/users'),
+        canManageTasks ? api.get('/users') : Promise.resolve({ data: { users: [] } }),
       ]);
       setDocuments(docsRes.data.documents || []);
       setShares(sharesRes.data.shares || []);
-      // Documents is manager-only, so there's no point offering someone
-      // without access as a share recipient — they'd get a badge with
-      // nowhere to click through to.
-      setUsers((usersRes.data.users || []).filter(u =>
-        u.active !== false && u.id !== user.id &&
-        (u.role === 'admin_principal' || u.role === 'admin_secondary' || u.can_manage_tasks)
-      ));
+      // Anyone can be a share recipient now — the whole point is that a
+      // document can be handed to a specific person (e.g. the Directeur
+      // Pédagogique) without putting it in the manager-only library.
+      setUsers((usersRes.data.users || []).filter(u => u.active !== false && u.id !== user.id));
     } catch (err) { toast.error(err.message || 'Erreur de chargement'); }
     setLoading(false);
-  }, [api, user]);
+  }, [api, user, canManageTasks]);
 
   useEffect(() => { fetchData(); }, [fetchData]);
   // Opening Documents at all is what "seeing" a new share means — clears the
@@ -123,10 +125,8 @@ export default function DocumentsPage() {
     setUploading(false);
   };
 
-  const handleDownload = (doc) => {
-    const url = getDocumentUrl(doc.storage_path);
-    if (url) window.open(url, '_blank', 'noopener,noreferrer');
-  };
+  const handleView = (doc) => setViewingDoc(doc);
+  const viewingUrl = viewingDoc ? getDocumentUrl(viewingDoc.storage_path) : null;
 
   const openShareDialog = (doc) => { setSharingDoc(doc); setShareSelectedIds(new Set()); setShareNote(''); };
 
@@ -194,8 +194,8 @@ export default function DocumentsPage() {
           </div>
         </div>
         <div className="flex items-center gap-2 mt-3">
-          <Button size="sm" variant="outline" className="h-8 text-xs rounded-lg flex-1" onClick={() => handleDownload(doc)} data-testid={`download-btn-${doc.id}`}>
-            <Download className="w-3.5 h-3.5 mr-1" /> Télécharger
+          <Button size="sm" variant="outline" className="h-8 text-xs rounded-lg flex-1" onClick={() => handleView(doc)} data-testid={`download-btn-${doc.id}`}>
+            <Download className="w-3.5 h-3.5 mr-1" /> Ouvrir
           </Button>
           <Button size="sm" variant="outline" className="h-8 text-xs rounded-lg flex-1" onClick={() => openShareDialog(doc)} data-testid={`share-btn-${doc.id}`}>
             <Share2 className="w-3.5 h-3.5 mr-1" /> Partager
@@ -233,18 +233,21 @@ export default function DocumentsPage() {
       </header>
 
       <div className="max-w-2xl mx-auto p-4 md:p-6 space-y-4">
-        <Button onClick={() => setShowUpload(true)} className="w-full h-11 rounded-2xl flex items-center justify-center gap-2 bg-gradient-to-r from-sky-600 to-cyan-600 hover:from-sky-700 hover:to-cyan-700 text-white font-semibold shadow-md" data-testid="document-upload-btn">
-          <Upload className="w-4 h-4" /> Téléverser un document
-        </Button>
+        {canManageTasks && (
+          <Button onClick={() => setShowUpload(true)} className="w-full h-11 rounded-2xl flex items-center justify-center gap-2 bg-gradient-to-r from-sky-600 to-cyan-600 hover:from-sky-700 hover:to-cyan-700 text-white font-semibold shadow-md" data-testid="document-upload-btn">
+            <Upload className="w-4 h-4" /> Téléverser un document
+          </Button>
+        )}
 
-        <Tabs defaultValue="all">
-          <TabsList className="grid w-full grid-cols-2">
-            <TabsTrigger value="all" data-testid="documents-tab-all">Tous les documents</TabsTrigger>
+        <Tabs defaultValue={canManageTasks ? 'all' : 'shared'}>
+          <TabsList className={`grid w-full ${canManageTasks ? 'grid-cols-2' : 'grid-cols-1'}`}>
+            {canManageTasks && <TabsTrigger value="all" data-testid="documents-tab-all">Tous les documents</TabsTrigger>}
             <TabsTrigger value="shared" data-testid="documents-tab-shared">
               Partagés avec moi {shares.length > 0 && <span className="ml-1.5 text-xs font-semibold text-sky-600 bg-sky-50 px-1.5 py-0.5 rounded-full">{shares.length}</span>}
             </TabsTrigger>
           </TabsList>
 
+          {canManageTasks && (
           <TabsContent value="all" className="space-y-3 mt-4">
             <div className="flex gap-2">
               <div className="relative flex-1">
@@ -268,6 +271,7 @@ export default function DocumentsPage() {
               <div className="space-y-2.5">{filteredDocuments.map(renderDocumentCard)}</div>
             )}
           </TabsContent>
+          )}
 
           <TabsContent value="shared" className="space-y-2.5 mt-4">
             {shares.length === 0 ? (
@@ -298,8 +302,8 @@ export default function DocumentsPage() {
                         <X className="w-4 h-4" />
                       </button>
                     </div>
-                    <Button size="sm" variant="outline" className="h-8 text-xs rounded-lg w-full mt-3" onClick={() => handleDownload(doc)} data-testid={`download-shared-btn-${s.id}`}>
-                      <Download className="w-3.5 h-3.5 mr-1" /> Télécharger
+                    <Button size="sm" variant="outline" className="h-8 text-xs rounded-lg w-full mt-3" onClick={() => handleView(doc)} data-testid={`download-shared-btn-${s.id}`}>
+                      <Download className="w-3.5 h-3.5 mr-1" /> Ouvrir
                     </Button>
                   </div>
                 );
@@ -407,6 +411,8 @@ export default function DocumentsPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <DocumentViewerDialog doc={viewingDoc} url={viewingUrl} open={!!viewingDoc} onOpenChange={(open) => !open && setViewingDoc(null)} />
     </div>
   );
 }
