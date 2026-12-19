@@ -29,6 +29,7 @@ import { buildTaskListReminderImage } from '@/lib/taskReminderImage';
 import { shareOrDownloadDataUrl } from '@/lib/paymentsTableExport';
 import { MAX_FILE_SIZE_BYTES, formatFileSize } from '@/lib/documents';
 import DocumentNotificationBadge from '@/components/DocumentNotificationBadge';
+import DocumentViewerDialog from '@/components/DocumentViewerDialog';
 import { uploadDocumentFile, getDocumentUrl } from '@/lib/documentsStorage';
 
 const EMPTY_FORM = { title: '', description: '', assigned_to: '', due_date: '', due_time: '' };
@@ -101,6 +102,9 @@ export default function TasksPage() {
   // A person's own task shows as a closed box (no title, no content) until
   // they tap it open — this holds which one is currently open in full.
   const [openedTask, setOpenedTask] = useState(null);
+  // The attachment currently open in the in-app viewer (read without a
+  // forced download), { doc, url } shaped like DocumentViewerDialog wants.
+  const [viewingAttachment, setViewingAttachment] = useState(null);
 
   const fetchData = useCallback(async () => {
     setLoading(true);
@@ -119,7 +123,15 @@ export default function TasksPage() {
       } catch (err) { toast.error(err.message || 'Erreur chargement des utilisateurs'); }
     }
     try {
-      const [docsRes, attRes] = await Promise.all([api.get('/documents'), api.get('/task-attachments')]);
+      // The admin document library is only ever fetched for managers — a
+      // regular employee has no business receiving that whole list just to
+      // render the "attach" dialog on their own task. Attachments themselves
+      // are scoped the same way /tasks already is: a manager sees everyone's,
+      // anyone else only ever their own.
+      const [docsRes, attRes] = await Promise.all([
+        canManageTasks ? api.get('/documents') : Promise.resolve({ data: { documents: [] } }),
+        api.get('/task-attachments', canManageTasks ? {} : { params: { assigned_to: user.id } })
+      ]);
       setDocuments(docsRes.data.documents || []);
       setAttachments(attRes.data.attachments || []);
     } catch { /* attachments are a bonus, never worth blocking the task list for */ }
@@ -193,6 +205,11 @@ export default function TasksPage() {
 
   const openAttachDialog = (task) => { setAttachingTask(task); setAttachDocId(''); };
 
+  const viewAttachment = (a) => {
+    if (!a.documents) return;
+    setViewingAttachment({ doc: a.documents, url: getDocumentUrl(a.documents.storage_path) });
+  };
+
   const handleAttachExisting = async () => {
     if (!attachDocId) { toast.error('Choisissez un document'); return; }
     try {
@@ -210,9 +227,13 @@ export default function TasksPage() {
     setAttachUploading(true);
     try {
       const storagePath = await uploadDocumentFile(file);
+      // scope: 'task' keeps this out of the admin document library and out
+      // of every other task's "choisir un document existant" picker — it's
+      // this task's own submission, private to it.
       const { data } = await api.post('/documents', {
         name: file.name, storage_path: storagePath, mime_type: file.type || null, size_bytes: file.size,
         category: 'Autre', uploaded_by: user.id, uploaded_by_name: user.name,
+        scope: 'task', task_id: attachingTask.id,
       });
       await api.post('/task-attachments', { task_id: attachingTask.id, document_id: data.document.id });
       toast.success('Document téléversé et joint');
@@ -222,9 +243,18 @@ export default function TasksPage() {
     e.target.value = '';
   };
 
-  const handleRemoveAttachment = async (attachmentId) => {
+  // A 'task'-scoped document is this task's own private upload — removing
+  // it deletes the document itself (which cascades and removes the join
+  // row too), not just the link. A 'library' document was only ever linked
+  // here from the admin library, so removing it just unlinks it, the
+  // library copy stays untouched.
+  const handleRemoveAttachment = async (attachment) => {
     try {
-      await api.delete(`/task-attachments/${attachmentId}`);
+      if (attachment.documents?.scope === 'task') {
+        await api.delete(`/documents/${attachment.document_id}`);
+      } else {
+        await api.delete(`/task-attachments/${attachment.id}`);
+      }
       fetchData();
     } catch (err) { toast.error(err.message || 'Erreur'); }
   };
@@ -435,7 +465,7 @@ export default function TasksPage() {
                 {attachmentsByTask[t.id].map(a => (
                   <button
                     key={a.id}
-                    onClick={() => { const url = getDocumentUrl(a.documents?.storage_path); if (url) window.open(url, '_blank', 'noopener,noreferrer'); }}
+                    onClick={() => viewAttachment(a)}
                     className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-700 bg-sky-50 px-2 py-1 rounded-full hover:bg-sky-100 max-w-[180px]"
                     data-testid={`task-attachment-${a.id}`}
                   >
@@ -562,14 +592,12 @@ export default function TasksPage() {
           </Button>
         )}
 
-        {/* Documents (contrats, flyers...) — réservé aux gestionnaires, et
-            seulement accessible depuis ici, pas comme module séparé */}
-        {canManageTasks && (
-          <Button onClick={() => navigate('/documents')} variant="outline" className="relative w-full h-11 rounded-2xl flex items-center justify-center gap-2 border-sky-200 text-sky-700 hover:bg-sky-50 font-semibold" data-testid="tasks-goto-documents">
-            <FolderOpen className="w-4 h-4" /> Documents
-            <DocumentNotificationBadge />
-          </Button>
-        )}
+        {/* Documents — bibliothèque admin pour les gestionnaires, mais tout
+            le monde peut y accéder pour voir ce qui a été partagé avec soi */}
+        <Button onClick={() => navigate('/documents')} variant="outline" className="relative w-full h-11 rounded-2xl flex items-center justify-center gap-2 border-sky-200 text-sky-700 hover:bg-sky-50 font-semibold" data-testid="tasks-goto-documents">
+          <FolderOpen className="w-4 h-4" /> Documents
+          <DocumentNotificationBadge />
+        </Button>
 
         {canManageTasks && pendingApproval.length > 0 && (
           <div className="bg-white rounded-2xl border border-amber-200 shadow-sm p-4 space-y-2" data-testid="tasks-pending-approval">
@@ -851,8 +879,10 @@ export default function TasksPage() {
         </DialogContent>
       </Dialog>
 
-      {/* Pièces jointes — choisir un document déjà dans "Documents", ou en
-          téléverser un nouveau directement depuis la tâche */}
+      {/* Pièces jointes — un fichier téléversé ici est privé à cette tâche
+          (seuls son auteur et les gestionnaires le voient) ; seuls les
+          gestionnaires peuvent en plus piocher dans la bibliothèque de
+          documents partagée. */}
       <Dialog open={!!attachingTask} onOpenChange={(open) => !open && setAttachingTask(null)}>
         <DialogContent className="max-w-sm rounded-2xl">
           <DialogHeader>
@@ -866,31 +896,34 @@ export default function TasksPage() {
                   <div key={a.id} className="flex items-center gap-2 bg-slate-50 rounded-xl px-3 py-2">
                     <Paperclip className="w-3.5 h-3.5 text-sky-600 shrink-0" />
                     <span className="text-sm text-slate-700 truncate flex-1">{a.documents?.name || 'Document'}</span>
-                    <button onClick={() => handleRemoveAttachment(a.id)} className="text-slate-400 hover:text-red-600 shrink-0" data-testid={`remove-attachment-btn-${a.id}`}>
+                    <button onClick={() => handleRemoveAttachment(a)} className="text-slate-400 hover:text-red-600 shrink-0" data-testid={`remove-attachment-btn-${a.id}`}>
                       <X className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 ))}
               </div>
             )}
-            <div>
-              <Label className="text-xs font-semibold text-slate-500">Joindre un document existant</Label>
-              <div className="flex gap-2 mt-1">
-                <Select value={attachDocId} onValueChange={setAttachDocId}>
-                  <SelectTrigger className="input-field"><SelectValue placeholder="Choisir..." /></SelectTrigger>
-                  <SelectContent>
-                    {documents.map(d => <SelectItem key={d.id} value={d.id}>{d.name}</SelectItem>)}
-                  </SelectContent>
-                </Select>
-                <Button onClick={handleAttachExisting} className="shrink-0 rounded-lg" data-testid="attach-existing-submit">Joindre</Button>
+            {canManageTasks && (
+              <div>
+                <Label className="text-xs font-semibold text-slate-500">Joindre un document existant de la bibliothèque</Label>
+                <div className="flex gap-2 mt-1">
+                  <Select value={attachDocId} onValueChange={setAttachDocId}>
+                    <SelectTrigger className="input-field"><SelectValue placeholder="Choisir..." /></SelectTrigger>
+                    <SelectContent>
+                      {documents.map(d => <SelectItem key={d.id} value={d.id}>{d.name}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                  <Button onClick={handleAttachExisting} className="shrink-0 rounded-lg" data-testid="attach-existing-submit">Joindre</Button>
+                </div>
               </div>
-            </div>
+            )}
             <div>
-              <Label className="text-xs font-semibold text-slate-500">Ou téléverser un nouveau fichier</Label>
+              <Label className="text-xs font-semibold text-slate-500">{canManageTasks ? 'Ou téléverser un nouveau fichier' : 'Téléverser un fichier (optionnel)'}</Label>
               <label className="mt-1 flex items-center justify-center gap-2 border border-dashed border-slate-300 rounded-xl py-3 text-sm text-slate-500 hover:border-sky-400 hover:text-sky-600 cursor-pointer transition-colors">
                 <Upload className="w-4 h-4" /> {attachUploading ? 'Téléversement...' : 'Choisir un fichier'}
                 <input type="file" className="hidden" onChange={handleAttachUpload} disabled={attachUploading} data-testid="attach-upload-input" />
               </label>
+              <p className="text-[11px] text-slate-400 mt-1">Ce fichier reste privé — visible seulement par vous et les gestionnaires.</p>
             </div>
           </div>
         </DialogContent>
@@ -930,7 +963,7 @@ export default function TasksPage() {
                     {attachmentsByTask[openedTask.id].map(a => (
                       <button
                         key={a.id}
-                        onClick={() => { const url = getDocumentUrl(a.documents?.storage_path); if (url) window.open(url, '_blank', 'noopener,noreferrer'); }}
+                        onClick={() => viewAttachment(a)}
                         className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-700 bg-sky-50 px-2 py-1 rounded-full hover:bg-sky-100 max-w-[200px]"
                         data-testid={`task-detail-attachment-${a.id}`}
                       >
@@ -979,6 +1012,13 @@ export default function TasksPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <DocumentViewerDialog
+        doc={viewingAttachment?.doc}
+        url={viewingAttachment?.url}
+        open={!!viewingAttachment}
+        onOpenChange={(open) => !open && setViewingAttachment(null)}
+      />
     </div>
   );
 }

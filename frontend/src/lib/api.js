@@ -825,9 +825,10 @@ export const api = {
     }
 
     if (url === '/documents') {
-      // The shared file space (contracts, flyers, formalization papers...) —
-      // everyone sees the same list, nothing scoped per role.
-      const { data, error } = await supabase.from('documents').select('*').order('created_at', { ascending: false });
+      // The admin-curated library (contracts, flyers, formalization papers...)
+      // — a task's own private upload (scope 'task') never shows up here,
+      // only in that one task's attachments.
+      const { data, error } = await supabase.from('documents').select('*').eq('scope', 'library').order('created_at', { ascending: false });
       if (error) throw new Error(errMsg(error));
       return res({ documents: data || [] });
     }
@@ -845,9 +846,18 @@ export const api = {
     if (url === '/task-attachments') {
       // Used both scoped to one task and in bulk (TasksPage groups every
       // attachment by task_id client-side instead of firing one query per
-      // visible task).
+      // visible task). A bulk fetch for a non-manager is further scoped to
+      // only the tasks assigned to them (params.assigned_to) — mirrors how
+      // /tasks itself is already scoped, so someone's task submission is
+      // never sent to another regular employee's browser.
       let q = supabase.from('task_attachments').select('*, documents(*)');
       if (params.task_id) q = q.eq('task_id', params.task_id);
+      if (params.assigned_to) {
+        const { data: myTasks, error: myTasksErr } = await supabase.from('tasks').select('id').eq('assigned_to', params.assigned_to);
+        if (myTasksErr) throw new Error(myTasksErr.message);
+        const ids = (myTasks || []).map(t => t.id);
+        q = q.in('task_id', ids.length > 0 ? ids : ['00000000-0000-0000-0000-000000000000']);
+      }
       const { data, error } = await q.order('created_at', { ascending: true });
       if (error) throw new Error(errMsg(error));
       return res({ attachments: data || [] });
