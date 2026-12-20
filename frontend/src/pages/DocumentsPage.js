@@ -24,7 +24,7 @@ import { DOCUMENT_CATEGORIES, MAX_FILE_SIZE_BYTES, formatFileSize, fileKind } fr
 import { uploadDocumentFile, getDocumentUrl } from '@/lib/documentsStorage';
 import DocumentViewerDialog from '@/components/DocumentViewerDialog';
 
-const EMPTY_UPLOAD = { file: null, name: '', category: DOCUMENT_CATEGORIES[0], note: '' };
+const EMPTY_UPLOAD = { files: [], name: '', category: DOCUMENT_CATEGORIES[0], note: '' };
 
 const FILE_ICON = { image: ImageIcon, pdf: FileText, doc: FileText, sheet: FileSpreadsheet, other: FileIcon };
 const FILE_ICON_COLOR = {
@@ -91,34 +91,39 @@ export default function DocumentsPage() {
   const closeUploadDialog = () => { setShowUpload(false); setUploadForm(EMPTY_UPLOAD); };
 
   const handleFileChange = (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (file.size > MAX_FILE_SIZE_BYTES) {
-      toast.error(`Fichier trop volumineux (max ${formatFileSize(MAX_FILE_SIZE_BYTES)})`);
+    const files = Array.from(e.target.files || []);
+    if (!files.length) return;
+    const tooBig = files.find(f => f.size > MAX_FILE_SIZE_BYTES);
+    if (tooBig) {
+      toast.error(`"${tooBig.name}" est trop volumineux (max ${formatFileSize(MAX_FILE_SIZE_BYTES)})`);
       e.target.value = '';
       return;
     }
-    setUploadForm(prev => ({ ...prev, file, name: prev.name || file.name }));
+    // The "Nom" field only makes sense for a single file — picking several
+    // at once just uses each file's own name instead.
+    setUploadForm(prev => ({ ...prev, files, name: files.length === 1 ? (prev.name || files[0].name) : '' }));
   };
 
   const handleUpload = async () => {
-    if (!uploadForm.file) { toast.error('Choisissez un fichier'); return; }
-    if (!uploadForm.name.trim()) { toast.error('Nom requis'); return; }
+    if (!uploadForm.files.length) { toast.error('Choisissez au moins un fichier'); return; }
+    if (uploadForm.files.length === 1 && !uploadForm.name.trim()) { toast.error('Nom requis'); return; }
     setUploading(true);
     try {
-      const storagePath = await uploadDocumentFile(uploadForm.file);
-      await api.post('/documents', {
-        name: uploadForm.name.trim(),
-        storage_path: storagePath,
-        mime_type: uploadForm.file.type || null,
-        size_bytes: uploadForm.file.size,
-        category: uploadForm.category || null,
-        note: uploadForm.note.trim() || null,
-        uploaded_by: user.id,
-        uploaded_by_name: user.name,
-        scope: 'library',
-      });
-      toast.success('Document ajouté');
+      for (const file of uploadForm.files) {
+        const storagePath = await uploadDocumentFile(file);
+        await api.post('/documents', {
+          name: uploadForm.files.length === 1 ? uploadForm.name.trim() : file.name,
+          storage_path: storagePath,
+          mime_type: file.type || null,
+          size_bytes: file.size,
+          category: uploadForm.category || null,
+          note: uploadForm.note.trim() || null,
+          uploaded_by: user.id,
+          uploaded_by_name: user.name,
+          scope: 'library',
+        });
+      }
+      toast.success(uploadForm.files.length > 1 ? `${uploadForm.files.length} documents ajoutés` : 'Document ajouté');
       closeUploadDialog();
       fetchData();
     } catch (err) { toast.error(err.message || 'Erreur lors du téléversement'); }
@@ -322,13 +327,20 @@ export default function DocumentsPage() {
           </DialogHeader>
           <div className="space-y-3">
             <div>
-              <Label className="text-xs font-semibold text-slate-500">Fichier</Label>
-              <Input type="file" onChange={handleFileChange} className="input-field mt-1" data-testid="document-file-input" />
+              <Label className="text-xs font-semibold text-slate-500">Fichier(s)</Label>
+              <Input type="file" multiple onChange={handleFileChange} className="input-field mt-1" data-testid="document-file-input" />
+              {uploadForm.files.length > 1 && (
+                <ul className="text-xs text-slate-500 mt-1.5 space-y-0.5 list-disc list-inside">
+                  {uploadForm.files.map((f, i) => <li key={i} className="truncate">{f.name}</li>)}
+                </ul>
+              )}
             </div>
-            <div>
-              <Label className="text-xs font-semibold text-slate-500">Nom</Label>
-              <Input value={uploadForm.name} onChange={e => setUploadForm({ ...uploadForm, name: e.target.value })} className="input-field mt-1" placeholder="Ex: Contrat Jean Renaud" />
-            </div>
+            {uploadForm.files.length <= 1 && (
+              <div>
+                <Label className="text-xs font-semibold text-slate-500">Nom</Label>
+                <Input value={uploadForm.name} onChange={e => setUploadForm({ ...uploadForm, name: e.target.value })} className="input-field mt-1" placeholder="Ex: Contrat Jean Renaud" />
+              </div>
+            )}
             <div>
               <Label className="text-xs font-semibold text-slate-500">Catégorie</Label>
               <Select value={uploadForm.category} onValueChange={v => setUploadForm({ ...uploadForm, category: v })}>
@@ -345,7 +357,7 @@ export default function DocumentsPage() {
           </div>
           <DialogFooter>
             <Button onClick={handleUpload} disabled={uploading} className="btn-primary w-full" data-testid="document-upload-submit">
-              {uploading ? 'Téléversement...' : 'Ajouter le document'}
+              {uploading ? 'Téléversement...' : uploadForm.files.length > 1 ? `Ajouter ${uploadForm.files.length} documents` : 'Ajouter le document'}
             </Button>
           </DialogFooter>
         </DialogContent>
