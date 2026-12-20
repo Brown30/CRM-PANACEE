@@ -241,22 +241,25 @@ export default function TasksPage() {
   };
 
   const handleAttachUpload = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (file.size > MAX_FILE_SIZE_BYTES) { toast.error(`Fichier trop volumineux (max ${formatFileSize(MAX_FILE_SIZE_BYTES)})`); e.target.value = ''; return; }
+    const files = Array.from(e.target.files || []);
+    if (!files.length) return;
+    const tooBig = files.find(f => f.size > MAX_FILE_SIZE_BYTES);
+    if (tooBig) { toast.error(`"${tooBig.name}" est trop volumineux (max ${formatFileSize(MAX_FILE_SIZE_BYTES)})`); e.target.value = ''; return; }
     setAttachUploading(true);
     try {
-      const storagePath = await uploadDocumentFile(file);
-      // scope: 'task' keeps this out of the admin document library and out
-      // of every other task's "choisir un document existant" picker — it's
-      // this task's own submission, private to it.
-      const { data } = await api.post('/documents', {
-        name: file.name, storage_path: storagePath, mime_type: file.type || null, size_bytes: file.size,
-        category: 'Autre', uploaded_by: user.id, uploaded_by_name: user.name,
-        scope: 'task', task_id: attachingTask.id,
-      });
-      await api.post('/task-attachments', { task_id: attachingTask.id, document_id: data.document.id });
-      toast.success('Document téléversé et joint');
+      for (const file of files) {
+        const storagePath = await uploadDocumentFile(file);
+        // scope: 'task' keeps this out of the admin document library and out
+        // of every other task's "choisir un document existant" picker — it's
+        // this task's own submission, private to it.
+        const { data } = await api.post('/documents', {
+          name: file.name, storage_path: storagePath, mime_type: file.type || null, size_bytes: file.size,
+          category: 'Autre', uploaded_by: user.id, uploaded_by_name: user.name,
+          scope: 'task', task_id: attachingTask.id,
+        });
+        await api.post('/task-attachments', { task_id: attachingTask.id, document_id: data.document.id });
+      }
+      toast.success(files.length > 1 ? `${files.length} documents téléversés et joints` : 'Document téléversé et joint');
       fetchData();
     } catch (err) { toast.error(err.message || 'Erreur lors du téléversement'); }
     setAttachUploading(false);
@@ -1053,12 +1056,12 @@ export default function TasksPage() {
               </div>
             )}
             <div>
-              <Label className="text-xs font-semibold text-slate-500">{canManageTasks ? 'Ou téléverser un nouveau fichier' : 'Téléverser un fichier (optionnel)'}</Label>
+              <Label className="text-xs font-semibold text-slate-500">{canManageTasks ? 'Ou téléverser de nouveaux fichiers' : 'Téléverser des fichiers (optionnel)'}</Label>
               <label className="mt-1 flex items-center justify-center gap-2 border border-dashed border-slate-300 rounded-xl py-3 text-sm text-slate-500 hover:border-sky-400 hover:text-sky-600 cursor-pointer transition-colors">
-                <Upload className="w-4 h-4" /> {attachUploading ? 'Téléversement...' : 'Choisir un fichier'}
-                <input type="file" className="hidden" onChange={handleAttachUpload} disabled={attachUploading} data-testid="attach-upload-input" />
+                <Upload className="w-4 h-4" /> {attachUploading ? 'Téléversement...' : 'Choisir un ou plusieurs fichiers'}
+                <input type="file" multiple className="hidden" onChange={handleAttachUpload} disabled={attachUploading} data-testid="attach-upload-input" />
               </label>
-              <p className="text-[11px] text-slate-400 mt-1">Ce fichier reste privé — visible seulement par vous et les gestionnaires.</p>
+              <p className="text-[11px] text-slate-400 mt-1">Ces fichiers restent privés — visibles seulement par vous et les gestionnaires.</p>
             </div>
           </div>
         </DialogContent>
