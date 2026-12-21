@@ -84,23 +84,3 @@ export function getWeekRange(now = new Date(), offsetWeeks = 0) {
   end.setHours(23, 59, 59, 999);
   return { start, end };
 }
-
-// A lightweight weekly snapshot — not meant to replace the score, just to
-// answer "how did this week go" in plain counts: scoped to whatever tasks
-// were due this week, for whichever person(s) the caller already filtered
-// `tasks` down to (one person, several, or the whole team).
-export function computeWeeklyReport(tasks, now = new Date(), offsetWeeks = 0) {
-  const { start, end } = getWeekRange(now, offsetWeeks);
-  const inWeek = (tasks || []).filter(t => {
-    if (!t.due_date) return false;
-    const d = new Date(t.due_date);
-    return d >= start && d <= end;
-  });
-  return {
-    total: inWeek.length,
-    completed: inWeek.filter(t => t.status === 'approved').length,
-    completedLate: inWeek.filter(t => t.status === 'approved' && !wasCompletedOnTime(t)).length,
-    pending: inWeek.filter(t => t.status === 'pending' || t.status === 'completed_pending_approval').length,
-    overduePending: inWeek.filter(t => isTaskOverdue(t, now)).length,
-  };
-}
