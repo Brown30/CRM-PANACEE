@@ -582,10 +582,19 @@ export default function TasksPage() {
   ].sort((a, b) => (a.due_date || '9999') < (b.due_date || '9999') ? -1 : 1);
 
   const weeklyReport = computeWeeklyReport(visibleTasks, new Date(), weekOffset);
+  // Unlike the other report numbers, "En attente" isn't tied to this week's
+  // due dates — a task left over from last week is still waiting on someone
+  // today, so it should still count. This is the real current backlog.
+  const pendingBacklogCount = visibleTasks.filter(t => t.status === 'pending' || t.status === 'completed_pending_approval').length;
 
-  // A tap on one of the report numbers both jumps to that filter and turns
-  // on the week restriction, so the list shown matches the number exactly.
-  const goToReportFilter = (filter) => { setWeekFilterOn(true); setStatusFilter(filter); };
+  // A tap on one of the report numbers both jumps to that filter and (for
+  // the week-bound ones) turns on the week restriction, so the list shown
+  // matches the number exactly. "En attente" isn't week-bound, so it leaves
+  // the week restriction as-is instead of forcing it on.
+  const goToReportFilter = (filter, scopeToWeek = true) => {
+    if (scopeToWeek) setWeekFilterOn(true);
+    setStatusFilter(filter);
+  };
 
   // One group per person, each with its own "download the whole list as one
   // image" button — not one image per task, which would just spam whoever
@@ -801,8 +810,8 @@ export default function TasksPage() {
               <p className="text-xl font-bold text-red-500" style={{ fontFamily: "'Outfit', sans-serif" }}>{weeklyReport.completedLate + weeklyReport.overduePending}</p>
               <p className="text-[11px] text-slate-400 mt-0.5">En retard</p>
             </button>
-            <button onClick={() => goToReportFilter('pending')} className="rounded-xl py-1 hover:bg-slate-50 transition-colors" data-testid="report-tile-pending">
-              <p className="text-xl font-bold text-amber-500" style={{ fontFamily: "'Outfit', sans-serif" }}>{weeklyReport.pending}</p>
+            <button onClick={() => goToReportFilter('pending', false)} className="rounded-xl py-1 hover:bg-slate-50 transition-colors" data-testid="report-tile-pending">
+              <p className="text-xl font-bold text-amber-500" style={{ fontFamily: "'Outfit', sans-serif" }}>{pendingBacklogCount}</p>
               <p className="text-[11px] text-slate-400 mt-0.5">En attente</p>
             </button>
           </div>
