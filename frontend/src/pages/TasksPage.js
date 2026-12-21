@@ -13,7 +13,6 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue
 } from '@/components/ui/select';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { ScrollArea } from '@/components/ui/scroll-area';
 import {
   ArrowLeft, LogOut, Plus, CheckCircle2, Clock, AlertTriangle, Users, Gauge,
   CalendarClock, MessageCircleQuestion, ShieldCheck, ImageDown, ListTodo, CheckCheck, BarChart3,
@@ -209,9 +208,21 @@ export default function TasksPage() {
     return Object.fromEntries(sorted.map((u, i) => [u.id, TAG_PALETTE[i % TAG_PALETTE.length]]));
   }, [users]);
 
+  // Less frequently assigned, but important enough to always be reachable
+  // right away instead of scrolling past everyone else first.
+  const PINNED_TO_TOP = ['jeannet dacius', 'maëva'];
   const filteredPopoverUsers = useMemo(() => {
     const q = personSearch.trim().toLowerCase();
-    return !q ? users : users.filter(u => u.name.toLowerCase().includes(q));
+    const list = !q ? users : users.filter(u => u.name.toLowerCase().includes(q));
+    return [...list].sort((a, b) => {
+      const aPin = PINNED_TO_TOP.indexOf((a.name || '').trim().toLowerCase());
+      const bPin = PINNED_TO_TOP.indexOf((b.name || '').trim().toLowerCase());
+      if (aPin === -1 && bPin === -1) return 0;
+      if (aPin === -1) return 1;
+      if (bPin === -1) return -1;
+      return aPin - bPin;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [users, personSearch]);
 
   const attachmentsByTask = useMemo(() => {
@@ -701,7 +712,10 @@ export default function TasksPage() {
                   {selectedIds?.size === users.length ? 'Tout désélectionner' : 'Tout sélectionner'}
                 </button>
               </div>
-              <ScrollArea className="max-h-72">
+              {/* A plain scrolling div instead of the Radix ScrollArea — its
+                  custom scrollbar doesn't reliably respond to touch-drag in
+                  every mobile browser, a native overflow-y does. */}
+              <div className="max-h-72 overflow-y-auto overscroll-contain">
                 <div className="p-1.5">
                   {filteredPopoverUsers.map(u => {
                     const checked = !!selectedIds?.has(u.id);
@@ -731,7 +745,7 @@ export default function TasksPage() {
                     <p className="text-xs text-slate-400 text-center py-4">Aucune personne trouvée</p>
                   )}
                 </div>
-              </ScrollArea>
+              </div>
             </PopoverContent>
           </Popover>
         )}
