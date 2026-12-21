@@ -2,11 +2,18 @@ import { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Search, Wallet, Plus, Trash2, ChevronDown, ChevronUp, CheckCircle2, Users, CircleDashed, CircleDotDashed, X } from 'lucide-react';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
+import {
+  Search, Wallet, Plus, Trash2, ChevronDown, ChevronUp, CheckCircle2, Users, CircleDashed,
+  CircleDotDashed, X, Download
+} from 'lucide-react';
 import { toast } from 'sonner';
 import NoMarathonFallback from '@/components/NoMarathonFallback';
 import { INSCRIPTION_FEE, formatAmount, formatDateFr } from '@/lib/finance';
+import { buildInscritosListPdf, buildInscritosListCsv, downloadCsvFile } from '@/lib/inscritosExport';
+import { slugifyFileName } from '@/lib/certificate';
 
 export default function PaymentsPage() {
   const { api, user, selectedMarathon, isAdmin, isAdminPrincipal, canManagePayments } = useAuth();
@@ -20,6 +27,8 @@ export default function PaymentsPage() {
   const [amountDrafts, setAmountDrafts] = useState({});
   const [savingId, setSavingId] = useState(null);
   const [limit, setLimit] = useState(Number(selectedMarathon?.participation_fee || 0));
+  const [showExport, setShowExport] = useState(false);
+  const [exportFormat, setExportFormat] = useState('pdf');
 
   // Someone trusted to manage payments needs to see and log payments for every
   // vendor's students, not just their own leads — the same as an admin here,
@@ -101,6 +110,39 @@ export default function PaymentsPage() {
     return acc;
   }, { complete: 0, partial: 0, none: 0 });
 
+  const PAYMENT_LABEL = { complete: 'Payé intégralement', partial: 'Payé partiellement', none: 'Rien payé' };
+
+  // Exports exactly what's currently on screen — same search/statut/vendeur
+  // filters already applied above, not the full unfiltered list.
+  const handleExport = () => {
+    const exportRows = filtered.map(r => ({
+      full_name: r.full_name,
+      vendeur_name: vMap[r.vendeur_id] || '',
+      inscription: formatAmount(INSCRIPTION_FEE),
+      participation: limit > 0 ? `${formatAmount(r.participation_paid)} / ${formatAmount(limit)}` : formatAmount(r.participation_paid),
+      status_label: PAYMENT_LABEL[getPaymentStatus(r)],
+    }));
+    const columns = [
+      { key: 'full_name', label: 'Nom complet', width: 170 },
+      ...(canSeeAllVendors ? [{ key: 'vendeur_name', label: 'Vendeur', width: 110 }] : []),
+      { key: 'inscription', label: 'Inscription (HTG)', width: 110 },
+      { key: 'participation', label: 'Participation (HTG)', width: 150 },
+      { key: 'status_label', label: 'Statut', width: 140 },
+    ];
+    const filenameBase = `Paiements_${slugifyFileName(selectedMarathon.name)}`;
+    if (exportFormat === 'csv') {
+      downloadCsvFile(buildInscritosListCsv({ rows: exportRows, columns }), `${filenameBase}.csv`);
+    } else {
+      const pdf = buildInscritosListPdf({
+        title: 'Paiements',
+        subtitle: `${selectedMarathon.name} (${selectedMarathon.formation})`,
+        rows: exportRows, columns
+      });
+      pdf.save(`${filenameBase}.pdf`);
+    }
+    setShowExport(false);
+  };
+
   if (loading) return (
     <div className="flex justify-center py-20">
       <div className="w-8 h-8 border-3 border-emerald-500 border-t-transparent rounded-full animate-spin" />
@@ -115,6 +157,9 @@ export default function PaymentsPage() {
         <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2" style={{ fontFamily: "'Outfit', sans-serif" }}>
           <Wallet className="w-5 h-5 text-emerald-500" /> Paiements
         </h2>
+        <Button variant="outline" size="sm" className="h-9 text-xs rounded-lg flex items-center gap-1.5" onClick={() => setShowExport(true)} data-testid="payments-export-btn">
+          <Download className="w-3.5 h-3.5" /> Exporter
+        </Button>
       </div>
 
       <p className="text-sm text-slate-500">
@@ -284,6 +329,42 @@ export default function PaymentsPage() {
           </div>
         )}
       </div>
+
+      <Dialog open={showExport} onOpenChange={setShowExport}>
+        <DialogContent className="max-w-sm rounded-2xl">
+          <DialogHeader>
+            <DialogTitle style={{ fontFamily: "'Outfit', sans-serif" }}>Exporter les paiements</DialogTitle>
+            <DialogDescription>Exporte exactement la liste filtrée ci-dessus ({filtered.length} résultat(s))</DialogDescription>
+          </DialogHeader>
+          <div>
+            <Label className="text-xs font-semibold text-slate-500 mb-1.5 block">Format</Label>
+            <div className="flex gap-2">
+              <Button
+                type="button"
+                variant={exportFormat === 'pdf' ? 'default' : 'outline'}
+                className={`flex-1 h-9 rounded-lg ${exportFormat === 'pdf' ? 'btn-primary' : ''}`}
+                onClick={() => setExportFormat('pdf')}
+                data-testid="payments-export-format-pdf"
+              >
+                PDF
+              </Button>
+              <Button
+                type="button"
+                variant={exportFormat === 'csv' ? 'default' : 'outline'}
+                className={`flex-1 h-9 rounded-lg ${exportFormat === 'csv' ? 'btn-primary' : ''}`}
+                onClick={() => setExportFormat('csv')}
+                data-testid="payments-export-format-csv"
+              >
+                CSV
+              </Button>
+            </div>
+          </div>
+          <div className="flex gap-3 pt-2">
+            <Button type="button" variant="outline" className="flex-1 h-12 rounded-xl" onClick={() => setShowExport(false)}>Annuler</Button>
+            <Button type="button" className="btn-primary flex-1" onClick={handleExport} data-testid="payments-export-confirm">Exporter</Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
