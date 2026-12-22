@@ -860,7 +860,18 @@ export const api = {
       }
       const { data, error } = await q.order('created_at', { ascending: true });
       if (error) throw new Error(errMsg(error));
-      return res({ attachments: data || [] });
+      let attachments = data || [];
+      // The manager's bulk view (no task_id/assigned_to filter, i.e. "every
+      // attachment there is") also needs to say which task and whose it is —
+      // Documents' "Partagés avec moi" tab lists every task-scoped upload
+      // there so an ADM never has to go hunt inside each task individually.
+      if (!params.task_id && !params.assigned_to && attachments.length > 0) {
+        const taskIds = [...new Set(attachments.map(a => a.task_id))];
+        const { data: taskRows } = await supabase.from('tasks').select('id, title, assigned_to_name').in('id', taskIds);
+        const taskMap = Object.fromEntries((taskRows || []).map(t => [t.id, t]));
+        attachments = attachments.map(a => ({ ...a, task: taskMap[a.task_id] || null }));
+      }
+      return res({ attachments });
     }
 
     if (url === '/expenses/entries') {
