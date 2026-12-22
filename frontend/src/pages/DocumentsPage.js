@@ -16,7 +16,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import {
   ArrowLeft, LogOut, Upload, Download, Share2, Trash2, FolderOpen, Image as ImageIcon,
-  FileText, FileSpreadsheet, File as FileIcon, Search, Inbox, X, Users
+  FileText, FileSpreadsheet, File as FileIcon, Search, Inbox, X, Users, ListTodo
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { relativeTimeFr } from '@/lib/tasks';
@@ -37,11 +37,13 @@ export default function DocumentsPage() {
   const { api, user, logout, isAdmin, canManageTasks, markDocumentSharesSeen } = useAuth();
   const [documents, setDocuments] = useState([]);
   const [shares, setShares] = useState([]);
+  const [taskDocs, setTaskDocs] = useState([]);
   const [users, setUsers] = useState([]);
   const [viewingDoc, setViewingDoc] = useState(null);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
+  const [sharedSearch, setSharedSearch] = useState('');
 
   const [showUpload, setShowUpload] = useState(false);
   const [uploadForm, setUploadForm] = useState(EMPTY_UPLOAD);
@@ -60,13 +62,18 @@ export default function DocumentsPage() {
       // The admin library (upload + "Tous les documents") is manager-only —
       // a regular employee or the Directeur Pédagogique only ever sees
       // what's been shared with them, never the whole pool.
-      const [docsRes, sharesRes, usersRes] = await Promise.all([
+      const [docsRes, sharesRes, usersRes, taskAttRes] = await Promise.all([
         canManageTasks ? api.get('/documents') : Promise.resolve({ data: { documents: [] } }),
         api.get('/document-shares', { params: { shared_with: user.id } }),
         canManageTasks ? api.get('/users') : Promise.resolve({ data: { users: [] } }),
+        // Every task's own private upload, across every task — an ADM
+        // shouldn't have to open each task individually to find what's
+        // been submitted; it all lands here too, next to what's shared.
+        canManageTasks ? api.get('/task-attachments') : Promise.resolve({ data: { attachments: [] } }),
       ]);
       setDocuments(docsRes.data.documents || []);
       setShares(sharesRes.data.shares || []);
+      setTaskDocs((taskAttRes.data.attachments || []).filter(a => a.documents?.scope === 'task'));
       // Anyone can be a share recipient now — the whole point is that a
       // document can be handed to a specific person (e.g. the Directeur
       // Pédagogique) without putting it in the manager-only library.
@@ -87,6 +94,25 @@ export default function DocumentsPage() {
       (!q || d.name.toLowerCase().includes(q))
     );
   }, [documents, search, categoryFilter]);
+
+  // "Partagés avec moi" combines two different origins — a document someone
+  // deliberately shared, and a document someone uploaded to one of their own
+  // tasks (scope 'task') — into one inbox sorted by recency, each row tagged
+  // so it still reads clearly which one it is.
+  const inboxEntries = useMemo(() => {
+    const entries = [
+      ...shares.map(s => ({ kind: 'share', id: s.id, doc: s.documents, created_at: s.created_at, share: s })),
+      ...taskDocs.map(a => ({ kind: 'task', id: a.id, doc: a.documents, created_at: a.created_at, attachment: a })),
+    ].filter(e => e.doc);
+    entries.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+    const q = sharedSearch.trim().toLowerCase();
+    if (!q) return entries;
+    return entries.filter(e =>
+      e.doc.name.toLowerCase().includes(q) ||
+      (e.kind === 'share' && e.share.shared_by_name?.toLowerCase().includes(q)) ||
+      (e.kind === 'task' && (e.attachment.task?.title?.toLowerCase().includes(q) || e.attachment.task?.assigned_to_name?.toLowerCase().includes(q)))
+    );
+  }, [shares, taskDocs, sharedSearch]);
 
   const closeUploadDialog = () => { setShowUpload(false); setUploadForm(EMPTY_UPLOAD); };
 
@@ -248,7 +274,7 @@ export default function DocumentsPage() {
           <TabsList className={`grid w-full ${canManageTasks ? 'grid-cols-2' : 'grid-cols-1'}`}>
             {canManageTasks && <TabsTrigger value="all" data-testid="documents-tab-all">Tous les documents</TabsTrigger>}
             <TabsTrigger value="shared" data-testid="documents-tab-shared">
-              Partagés avec moi {shares.length > 0 && <span className="ml-1.5 text-xs font-semibold text-sky-600 bg-sky-50 px-1.5 py-0.5 rounded-full">{shares.length}</span>}
+              Partagés avec moi {inboxEntries.length > 0 && <span className="ml-1.5 text-xs font-semibold text-sky-600 bg-sky-50 px-1.5 py-0.5 rounded-full">{inboxEntries.length}</span>}
             </TabsTrigger>
           </TabsList>
 
@@ -279,37 +305,68 @@ export default function DocumentsPage() {
           )}
 
           <TabsContent value="shared" className="space-y-2.5 mt-4">
-            {shares.length === 0 ? (
+            {(shares.length > 0 || taskDocs.length > 0) && (
+              <div className="relative">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <Input
+                  value={sharedSearch}
+                  onChange={e => setSharedSearch(e.target.value)}
+                  placeholder="Rechercher par document, tâche ou personne..."
+                  className="input-field pl-9"
+                  data-testid="documents-shared-search"
+                />
+              </div>
+            )}
+
+            {inboxEntries.length === 0 ? (
               <div className="bg-white rounded-2xl border border-slate-200/60 shadow-sm p-8 text-center">
                 <Inbox className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-                <p className="text-sm text-slate-400">Rien n'a encore été partagé avec vous</p>
+                <p className="text-sm text-slate-400">
+                  {shares.length === 0 && taskDocs.length === 0 ? "Rien n'a encore été partagé avec vous" : 'Aucun résultat'}
+                </p>
               </div>
             ) : (
-              shares.map(s => {
-                const doc = s.documents;
-                if (!doc) return null;
+              inboxEntries.map(entry => {
+                const doc = entry.doc;
                 const kind = fileKind(doc.mime_type);
                 const Icon = FILE_ICON[kind];
                 return (
-                  <div key={s.id} className="bg-white rounded-2xl border border-slate-200/60 shadow-sm p-4" data-testid={`share-row-${s.id}`}>
+                  <div key={`${entry.kind}-${entry.id}`} className="bg-white rounded-2xl border border-slate-200/60 shadow-sm p-4" data-testid={`inbox-row-${entry.id}`}>
                     <div className="flex items-start gap-3">
                       <div className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${FILE_ICON_COLOR[kind]}`}>
                         <Icon className="w-5 h-5" />
                       </div>
                       <div className="min-w-0 flex-1">
                         <p className="font-semibold text-slate-800 break-words" style={{ fontFamily: "'Outfit', sans-serif" }}>{doc.name}</p>
-                        <p className="text-xs text-slate-400 mt-1">
-                          Partagé {relativeTimeFr(s.created_at)} par {s.shared_by_name || 'quelqu\'un'}
-                        </p>
-                        {s.note && <p className="text-sm text-slate-500 mt-1.5 italic">"{s.note}"</p>}
+                        {entry.kind === 'share' ? (
+                          <p className="text-xs text-slate-400 mt-1">
+                            Partagé {relativeTimeFr(entry.created_at)} par {entry.share.shared_by_name || 'quelqu\'un'}
+                          </p>
+                        ) : (
+                          <p className="text-xs text-slate-400 mt-1 flex items-center gap-1 flex-wrap">
+                            <ListTodo className="w-3 h-3 shrink-0" />
+                            Ajouté {relativeTimeFr(entry.created_at)} dans la tâche "{entry.attachment.task?.title || '—'}"
+                            {entry.attachment.task?.assigned_to_name ? ` (${entry.attachment.task.assigned_to_name})` : ''}
+                          </p>
+                        )}
+                        {entry.kind === 'share' && entry.share.note && <p className="text-sm text-slate-500 mt-1.5 italic">"{entry.share.note}"</p>}
                       </div>
-                      <button onClick={() => handleRemoveShare(s)} className="text-slate-300 hover:text-red-500 p-1 shrink-0" title="Retirer de ma liste" data-testid={`remove-share-btn-${s.id}`}>
-                        <X className="w-4 h-4" />
-                      </button>
+                      {entry.kind === 'share' && (
+                        <button onClick={() => handleRemoveShare(entry.share)} className="text-slate-300 hover:text-red-500 p-1 shrink-0" title="Retirer de ma liste" data-testid={`remove-share-btn-${entry.id}`}>
+                          <X className="w-4 h-4" />
+                        </button>
+                      )}
                     </div>
-                    <Button size="sm" variant="outline" className="h-8 text-xs rounded-lg w-full mt-3" onClick={() => handleView(doc)} data-testid={`download-shared-btn-${s.id}`}>
-                      <Download className="w-3.5 h-3.5 mr-1" /> Ouvrir
-                    </Button>
+                    <div className="flex items-center gap-2 mt-3">
+                      <Button size="sm" variant="outline" className="h-8 text-xs rounded-lg flex-1" onClick={() => handleView(doc)} data-testid={`download-shared-btn-${entry.id}`}>
+                        <Download className="w-3.5 h-3.5 mr-1" /> Ouvrir
+                      </Button>
+                      {entry.kind === 'task' && entry.attachment.task_id && (
+                        <Button size="sm" variant="outline" className="h-8 text-xs rounded-lg flex-1" onClick={() => navigate(`/taches?task=${entry.attachment.task_id}`)} data-testid={`goto-task-btn-${entry.id}`}>
+                          <ListTodo className="w-3.5 h-3.5 mr-1" /> Voir la tâche
+                        </Button>
+                      )}
+                    </div>
                   </div>
                 );
               })
