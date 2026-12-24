@@ -533,7 +533,7 @@ export const api = {
       // Only people actually marked present in Présence (status Participant) are
       // tracked here — someone still just "Inscrit" hasn't shown up yet, so there's
       // nothing to bill or count for them until attendance promotes them.
-      let leadsQ = supabase.from('leads').select('id, full_name, vendeur_id')
+      let leadsQ = supabase.from('leads').select('id, full_name, phone, vendeur_id')
         .eq('marathon_id', params.marathon_id).eq('status', 'Participant').order('full_name', { ascending: true });
       if (params.vendeur_id) leadsQ = leadsQ.eq('vendeur_id', params.vendeur_id);
       const { data: leads, error: leadsErr } = await leadsQ;
@@ -575,7 +575,7 @@ export const api = {
         const participation_paid = entries.reduce((s, e) => s + Number(e.amount), 0);
         const recent_attendance = recentDates.map(date => ({ date, present: presentSet.has(`${l.id}|${date}`) })).reverse();
         return {
-          lead_id: l.id, full_name: l.full_name, vendeur_id: l.vendeur_id,
+          lead_id: l.id, full_name: l.full_name, phone: l.phone, vendeur_id: l.vendeur_id,
           participation_paid, payments: entries, recent_attendance
         };
       });
