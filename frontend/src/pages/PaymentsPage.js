@@ -6,7 +6,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import {
-  Search, Wallet, Plus, Trash2, ChevronDown, ChevronUp, CheckCircle2, Users, CircleDashed,
+  Search, Wallet, Plus, Trash2, ChevronDown, ChevronUp, ChevronRight, CheckCircle2, Users, CircleDashed,
   CircleDotDashed, X, Download
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -24,6 +24,9 @@ export default function PaymentsPage() {
   const [vendeurFilter, setVendeurFilter] = useState('all');
   const [paymentStatusFilter, setPaymentStatusFilter] = useState('all');
   const [expandedId, setExpandedId] = useState(null);
+  // Phone numbers stay hidden by default — a discreet little arrow per row
+  // reveals one at a time instead of printing every number on screen.
+  const [revealedPhones, setRevealedPhones] = useState(new Set());
   const [amountDrafts, setAmountDrafts] = useState({});
   const [savingId, setSavingId] = useState(null);
   const [limit, setLimit] = useState(Number(selectedMarathon?.participation_fee || 0));
@@ -83,6 +86,14 @@ export default function PaymentsPage() {
     setSavingId(null);
   };
 
+  const togglePhone = (id) => {
+    setRevealedPhones(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  };
+
   const handleDeletePayment = async (paymentId) => {
     try {
       await api.delete(`/payments/${paymentId}`);
@@ -117,17 +128,19 @@ export default function PaymentsPage() {
   const handleExport = () => {
     const exportRows = filtered.map(r => ({
       full_name: r.full_name,
+      phone: r.phone || '',
       vendeur_name: vMap[r.vendeur_id] || '',
       inscription: formatAmount(INSCRIPTION_FEE),
       participation: limit > 0 ? `${formatAmount(r.participation_paid)} / ${formatAmount(limit)}` : formatAmount(r.participation_paid),
       status_label: PAYMENT_LABEL[getPaymentStatus(r)],
     }));
     const columns = [
-      { key: 'full_name', label: 'Nom complet', width: 170 },
-      ...(canSeeAllVendors ? [{ key: 'vendeur_name', label: 'Vendeur', width: 110 }] : []),
-      { key: 'inscription', label: 'Inscription (HTG)', width: 110 },
-      { key: 'participation', label: 'Participation (HTG)', width: 150 },
-      { key: 'status_label', label: 'Statut', width: 140 },
+      { key: 'full_name', label: 'Nom complet', width: 150 },
+      { key: 'phone', label: 'Téléphone', width: 90 },
+      ...(canSeeAllVendors ? [{ key: 'vendeur_name', label: 'Vendeur', width: 100 }] : []),
+      { key: 'inscription', label: 'Inscription (HTG)', width: 100 },
+      { key: 'participation', label: 'Participation (HTG)', width: 140 },
+      { key: 'status_label', label: 'Statut', width: 130 },
     ];
     const filenameBase = `Paiements_${slugifyFileName(selectedMarathon.name)}`;
     if (exportFormat === 'csv') {
@@ -248,7 +261,20 @@ export default function PaymentsPage() {
             <div key={row.lead_id} className="bg-white rounded-2xl border border-slate-200/60 shadow-sm p-4" data-testid={`payment-row-${row.lead_id}`}>
               <div className="flex items-center gap-3">
                 <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium text-slate-800 truncate">{row.full_name}</p>
+                  <div className="flex items-center gap-1">
+                    <p className="text-sm font-medium text-slate-800 truncate">{row.full_name}</p>
+                    <button
+                      onClick={() => togglePhone(row.lead_id)}
+                      className="text-slate-300 hover:text-slate-500 p-0.5 shrink-0"
+                      title="Voir le téléphone"
+                      data-testid={`toggle-phone-${row.lead_id}`}
+                    >
+                      <ChevronRight className={`w-3.5 h-3.5 transition-transform ${revealedPhones.has(row.lead_id) ? 'rotate-90' : ''}`} />
+                    </button>
+                  </div>
+                  {revealedPhones.has(row.lead_id) && (
+                    <p className="text-xs text-slate-400" data-testid={`phone-${row.lead_id}`}>{row.phone || 'Non renseigné'}</p>
+                  )}
                   {canSeeAllVendors && vendeurFilter === 'all' && (
                     <p className="text-xs text-slate-400">{vMap[row.vendeur_id] || 'N/A'}</p>
                   )}
