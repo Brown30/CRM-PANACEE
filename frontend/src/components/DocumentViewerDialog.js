@@ -1,7 +1,9 @@
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { ExternalLink, Download } from 'lucide-react';
+import { toast } from 'sonner';
 import { fileKind } from '@/lib/documents';
+import { downloadDocumentFile } from '@/lib/documentsStorage';
 
 // A single in-app viewer reused by the Documents library, "Partagés avec
 // moi" and task attachments — opening a document should mean reading it
@@ -41,10 +43,13 @@ export default function DocumentViewerDialog({ doc, url, open, onOpenChange }) {
               <ExternalLink className="w-3.5 h-3.5 mr-1.5" /> Nouvel onglet
             </a>
           </Button>
-          <Button asChild variant="outline" className="flex-1 h-10 rounded-xl text-xs">
-            <a href={url} download={doc.name} data-testid="viewer-download">
-              <Download className="w-3.5 h-3.5 mr-1.5" /> Télécharger
-            </a>
+          <Button
+            variant="outline"
+            className="flex-1 h-10 rounded-xl text-xs"
+            onClick={() => downloadDocumentFile(url, doc.name).catch(() => toast.error('Échec du téléchargement'))}
+            data-testid="viewer-download"
+          >
+            <Download className="w-3.5 h-3.5 mr-1.5" /> Télécharger
           </Button>
         </div>
       </DialogContent>

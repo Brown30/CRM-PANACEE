@@ -409,7 +409,7 @@ export default function DocumentsPage() {
             </div>
             <div>
               <Label className="text-xs font-semibold text-slate-500">Note (optionnel)</Label>
-              <Textarea value={uploadForm.note} onChange={e => setUploadForm({ ...uploadForm, note: e.target.value })} className="input-field mt-1" rows={2} />
+              <Textarea value={uploadForm.note} onChange={e => setUploadForm({ ...uploadForm, note: e.target.value })} className="input-field mt-1" rows={4} />
             </div>
           </div>
           <DialogFooter>
@@ -451,7 +451,7 @@ export default function DocumentsPage() {
             </div>
             <div>
               <Label className="text-xs font-semibold text-slate-500">Note (optionnel)</Label>
-              <Textarea value={shareNote} onChange={e => setShareNote(e.target.value)} className="input-field mt-1" rows={2} placeholder="Ex: Voici le contrat signé" />
+              <Textarea value={shareNote} onChange={e => setShareNote(e.target.value)} className="input-field mt-1" rows={4} placeholder="Ex: Voici le contrat signé" />
             </div>
           </div>
           <DialogFooter>

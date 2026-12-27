@@ -25,3 +25,22 @@ export async function deleteDocumentFile(storagePath) {
   if (!storagePath) return;
   await supabase.storage.from(BUCKET).remove([storagePath]);
 }
+
+// A plain `<a href=url download=name>` doesn't actually rename the saved
+// file for a cross-origin URL like Supabase storage's — browsers ignore
+// `download`'s filename there unless the resource is fetched same-origin
+// first. Fetching it as a blob (now same-origin via a blob: URL) makes the
+// original name stick instead of the random storage key.
+export async function downloadDocumentFile(url, filename) {
+  const resp = await fetch(url);
+  if (!resp.ok) throw new Error('Échec du téléchargement');
+  const blob = await resp.blob();
+  const blobUrl = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = blobUrl;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(blobUrl);
+}

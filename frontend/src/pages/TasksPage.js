@@ -874,7 +874,7 @@ export default function TasksPage() {
                     <ImageDown className="w-3.5 h-3.5 mr-1" /> Image
                   </Button>
                 </div>
-                {g.tasks.map((t, idx) => renderTaskCard(t, { boxIndex: idx + 1 }))}
+                {g.tasks.map((t, idx) => renderTaskCard(t, { showAssignee: true, boxIndex: idx + 1 }))}
               </div>
             ))
           ) : (
