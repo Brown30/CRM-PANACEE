@@ -293,6 +293,19 @@ export default function TasksPage() {
     } catch (err) { toast.error(err.message || 'Erreur'); }
   };
 
+  // Lets a manager detach a task's own private document without losing it —
+  // moves it into the shared library instead of deleting it (so deleting
+  // the task afterward, which cascades onto a task-scoped document, no
+  // longer takes the file down with it), rather than duplicating it.
+  const handleKeepInLibrary = async (attachment) => {
+    try {
+      await api.put(`/documents/${attachment.document_id}`, { scope: 'library', task_id: null });
+      await api.delete(`/task-attachments/${attachment.id}`);
+      toast.success('Document déplacé vers la bibliothèque');
+      fetchData();
+    } catch (err) { toast.error(err.message || 'Erreur'); }
+  };
+
   const scoreByUser = useMemo(() => {
     if (!canManageTasks) return [];
     return users.map(u => {
@@ -672,6 +685,20 @@ export default function TasksPage() {
               <div key={t.id} className="bg-amber-50 rounded-xl p-3 text-sm" data-testid={`approval-row-${t.id}`}>
                 <p className="font-medium text-slate-800">{t.title}</p>
                 <p className="text-xs text-slate-500">{userName(t.assigned_to)} · déclarée terminée {relativeTimeFr(t.self_completed_at)}</p>
+                {(attachmentsByTask[t.id] || []).length > 0 && (
+                  <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
+                    {attachmentsByTask[t.id].map(a => (
+                      <button
+                        key={a.id}
+                        onClick={() => viewAttachment(a)}
+                        className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-700 bg-sky-100 px-2 py-1 rounded-full hover:bg-sky-200 max-w-[180px]"
+                        data-testid={`approval-attachment-${a.id}`}
+                      >
+                        <Paperclip className="w-3 h-3 shrink-0" /> <span className="truncate">{a.documents?.name || 'Document'}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <div className="flex gap-2 mt-2">
                   <Button size="sm" className="h-8 text-xs bg-emerald-600 hover:bg-emerald-700" onClick={() => openApproval(t)} data-testid={`approve-btn-${t.id}`}>
                     Approuver
@@ -1058,7 +1085,17 @@ export default function TasksPage() {
                   <div key={a.id} className="flex items-center gap-2 bg-slate-50 rounded-xl px-3 py-2">
                     <Paperclip className="w-3.5 h-3.5 text-sky-600 shrink-0" />
                     <span className="text-sm text-slate-700 truncate flex-1">{a.documents?.name || 'Document'}</span>
-                    <button onClick={() => handleRemoveAttachment(a)} className="text-slate-400 hover:text-red-600 shrink-0" data-testid={`remove-attachment-btn-${a.id}`}>
+                    {canManageTasks && a.documents?.scope === 'task' && (
+                      <button
+                        onClick={() => handleKeepInLibrary(a)}
+                        className="text-slate-400 hover:text-sky-600 shrink-0"
+                        title="Retirer de la tâche et garder dans la bibliothèque"
+                        data-testid={`keep-in-library-btn-${a.id}`}
+                      >
+                        <FolderOpen className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    <button onClick={() => handleRemoveAttachment(a)} className="text-slate-400 hover:text-red-600 shrink-0" title="Supprimer définitivement" data-testid={`remove-attachment-btn-${a.id}`}>
                       <X className="w-3.5 h-3.5" />
                     </button>
                   </div>

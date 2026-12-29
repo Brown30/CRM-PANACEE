@@ -1324,6 +1324,12 @@ export const api = {
       if (error) throw new Error(errMsg(error));
       return res({ task: data });
     }
+    if (url.match(/^\/documents\/([^/]+)$/)) {
+      const id = url.split('/')[2];
+      const { data, error } = await supabase.from('documents').update(payload).eq('id', id).select().single();
+      if (error) throw new Error(errMsg(error));
+      return res({ document: data });
+    }
     if (url.match(/^\/leads\/([^/]+)$/)) {
       const id = url.split('/')[2];
       const { data: before } = await supabase.from('leads').select('status').eq('id', id).single();
