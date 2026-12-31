@@ -71,6 +71,10 @@ export default function TasksPage() {
   // A delete needs its own explicit confirmation, same reasoning as marking
   // a task done — not something a stray tap should be able to do.
   const [deletingTask, setDeletingTask] = useState(null);
+  // Same reasoning as deleting a task — a stray tap on an attachment's ✕
+  // shouldn't remove it (or, for a task-scoped one, delete it outright)
+  // without an explicit "yes, really".
+  const [deletingAttachment, setDeletingAttachment] = useState(null);
   // When approving, lets the manager correct the completion time instead of
   // trusting whatever the assignee self-reported.
   const [approving, setApproving] = useState(null);
@@ -519,7 +523,7 @@ export default function TasksPage() {
                       <Paperclip className="w-3 h-3 shrink-0" /> <span className="truncate">{a.documents?.name || 'Document'}</span>
                     </button>
                     <button
-                      onClick={() => handleRemoveAttachment(a)}
+                      onClick={() => setDeletingAttachment(a)}
                       className="text-slate-300 hover:text-red-500 p-1 shrink-0"
                       title="Supprimer ce document"
                       data-testid={`remove-attachment-inline-${a.id}`}
@@ -1035,6 +1039,35 @@ export default function TasksPage() {
         </DialogContent>
       </Dialog>
 
+      {/* Suppression d'une pièce jointe — même principe, une confirmation
+          explicite avant de supprimer pour de bon */}
+      <Dialog open={!!deletingAttachment} onOpenChange={(open) => !open && setDeletingAttachment(null)}>
+        <DialogContent className="max-w-sm rounded-2xl">
+          <DialogHeader>
+            <div className="w-11 h-11 rounded-full bg-red-50 flex items-center justify-center mb-2">
+              <Trash2 className="w-5 h-5 text-red-600" />
+            </div>
+            <DialogTitle style={{ fontFamily: "'Outfit', sans-serif" }}>Supprimer ce document ?</DialogTitle>
+            <DialogDescription>
+              "{deletingAttachment?.documents?.name || 'Document'}"{' '}
+              {deletingAttachment?.documents?.scope === 'task'
+                ? 'sera définitivement supprimé.'
+                : 'sera seulement retiré de cette tâche — il reste dans la bibliothèque de documents.'}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="flex gap-2 sm:gap-2">
+            <Button variant="outline" className="flex-1 rounded-xl" onClick={() => setDeletingAttachment(null)}>Annuler</Button>
+            <Button
+              className="flex-1 rounded-xl bg-red-600 hover:bg-red-700"
+              onClick={() => { const a = deletingAttachment; setDeletingAttachment(null); handleRemoveAttachment(a); }}
+              data-testid="confirm-delete-attachment-btn"
+            >
+              Oui, supprimer
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       {/* Confirmation avant de marquer terminé — volontaire, pas accidentel */}
       <Dialog open={!!confirmingDone} onOpenChange={(open) => !open && setConfirmingDone(null)}>
         <DialogContent className="max-w-sm rounded-2xl">
@@ -1104,7 +1137,7 @@ export default function TasksPage() {
                         <FolderOpen className="w-3.5 h-3.5" />
                       </button>
                     )}
-                    <button onClick={() => handleRemoveAttachment(a)} className="text-slate-400 hover:text-red-600 shrink-0" title="Supprimer définitivement" data-testid={`remove-attachment-btn-${a.id}`}>
+                    <button onClick={() => setDeletingAttachment(a)} className="text-slate-400 hover:text-red-600 shrink-0" title="Supprimer définitivement" data-testid={`remove-attachment-btn-${a.id}`}>
                       <X className="w-3.5 h-3.5" />
                     </button>
                   </div>
@@ -1178,7 +1211,7 @@ export default function TasksPage() {
                           <Paperclip className="w-3 h-3 shrink-0" /> <span className="truncate">{a.documents?.name || 'Document'}</span>
                         </button>
                         <button
-                          onClick={() => handleRemoveAttachment(a)}
+                          onClick={() => setDeletingAttachment(a)}
                           className="text-slate-300 hover:text-red-500 p-1 shrink-0"
                           title="Supprimer ce document"
                           data-testid={`remove-attachment-inline-${a.id}`}
