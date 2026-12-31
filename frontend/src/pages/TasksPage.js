@@ -508,16 +508,25 @@ export default function TasksPage() {
               </p>
             )}
             {(attachmentsByTask[t.id] || []).length > 0 && (
-              <div className="flex items-center gap-1.5 mt-2 flex-wrap">
+              <div className="flex items-center gap-1 mt-2 flex-wrap">
                 {attachmentsByTask[t.id].map(a => (
-                  <button
-                    key={a.id}
-                    onClick={() => viewAttachment(a)}
-                    className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-700 bg-sky-50 px-2 py-1 rounded-full hover:bg-sky-100 max-w-[180px]"
-                    data-testid={`task-attachment-${a.id}`}
-                  >
-                    <Paperclip className="w-3 h-3 shrink-0" /> <span className="truncate">{a.documents?.name || 'Document'}</span>
-                  </button>
+                  <div key={a.id} className="inline-flex items-center gap-0.5">
+                    <button
+                      onClick={() => viewAttachment(a)}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-700 bg-sky-50 px-2 py-1 rounded-full hover:bg-sky-100 max-w-[180px]"
+                      data-testid={`task-attachment-${a.id}`}
+                    >
+                      <Paperclip className="w-3 h-3 shrink-0" /> <span className="truncate">{a.documents?.name || 'Document'}</span>
+                    </button>
+                    <button
+                      onClick={() => handleRemoveAttachment(a)}
+                      className="text-slate-300 hover:text-red-500 p-1 shrink-0"
+                      title="Supprimer ce document"
+                      data-testid={`remove-attachment-inline-${a.id}`}
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
                 ))}
               </div>
             )}
@@ -1158,16 +1167,25 @@ export default function TasksPage() {
                   </p>
                 )}
                 {(attachmentsByTask[openedTask.id] || []).length > 0 && (
-                  <div className="flex items-center gap-1.5 flex-wrap">
+                  <div className="flex items-center gap-1 flex-wrap">
                     {attachmentsByTask[openedTask.id].map(a => (
-                      <button
-                        key={a.id}
-                        onClick={() => viewAttachment(a)}
-                        className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-700 bg-sky-50 px-2 py-1 rounded-full hover:bg-sky-100 max-w-[200px]"
-                        data-testid={`task-detail-attachment-${a.id}`}
-                      >
-                        <Paperclip className="w-3 h-3 shrink-0" /> <span className="truncate">{a.documents?.name || 'Document'}</span>
-                      </button>
+                      <div key={a.id} className="inline-flex items-center gap-0.5">
+                        <button
+                          onClick={() => viewAttachment(a)}
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-700 bg-sky-50 px-2 py-1 rounded-full hover:bg-sky-100 max-w-[200px]"
+                          data-testid={`task-detail-attachment-${a.id}`}
+                        >
+                          <Paperclip className="w-3 h-3 shrink-0" /> <span className="truncate">{a.documents?.name || 'Document'}</span>
+                        </button>
+                        <button
+                          onClick={() => handleRemoveAttachment(a)}
+                          className="text-slate-300 hover:text-red-500 p-1 shrink-0"
+                          title="Supprimer ce document"
+                          data-testid={`remove-attachment-inline-${a.id}`}
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </div>
                     ))}
                   </div>
                 )}
